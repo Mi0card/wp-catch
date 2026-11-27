@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .catalog import THEME_SECTION
+
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "wp-catch"
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "wp-catch"
 STATE = CONFIG / "watchlist.json"
@@ -27,6 +29,19 @@ def plugin(name, slug="", section=PLUGIN_SECTION, subfolder=""):
 
 def listing_key(row):
     return row["section"], row["name"]
+
+
+def download_root(state, *, theme=False):
+    plugins = Path(state["folder"]).expanduser()
+    if theme:
+        return Path(state.get("theme_folder") or plugins / "Themes").expanduser()
+    return plugins
+
+
+def listing_root(state, row, *, previous=False):
+    if previous:
+        return Path(row.get("downloaded_root", state["folder"])).expanduser()
+    return download_root(state, theme=row["section"] == THEME_SECTION)
 
 
 def archive_folder(root, row, *, previous=False):

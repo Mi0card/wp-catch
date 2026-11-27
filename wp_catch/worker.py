@@ -1,7 +1,6 @@
 import shutil
 import subprocess
 from datetime import datetime
-from pathlib import Path
 
 from packaging.version import Version
 
@@ -22,7 +21,6 @@ def notify(title, message):
 def check(download_requested=False, scheduled=False):
     with store.lock():
         state = store.load()
-        folder = Path(state["folder"]).expanduser()
         wants_download = download_requested or (scheduled and state["auto_download"])
         session = Session() if wants_download else None
         sections = {}
@@ -51,9 +49,12 @@ def check(download_requested=False, scheduled=False):
             row["latest"] = listing.version
             latest = Version(row["latest"])
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
-            if downloaded is not None and not (store.archive_folder(folder, row, previous=True) / f"{downloaded}.zip").is_file():
-                row["downloaded"] = ""
-                downloaded = None
+            if downloaded is not None:
+                previous_root = store.listing_root(state, row, previous=True)
+                archive = store.archive_folder(previous_root, row, previous=True) / f"{downloaded}.zip"
+                if not archive.is_file():
+                    row["downloaded"] = ""
+                    downloaded = None
             if downloaded is None or latest > downloaded:
                 row["status"] = "Download pending"
                 pending.append((row, listing.download_url))
@@ -64,16 +65,17 @@ def check(download_requested=False, scheduled=False):
         store.save(state)
         saved = 0
         if pending and session:
-            saved = download_pending(session, state, pending, folder, scheduled)
+            saved = download_pending(session, state, pending, scheduled)
         return len(pending), saved, len(errors)
 
 
-def download_pending(session, state, pending, folder, scheduled):
+def download_pending(session, state, pending, scheduled):
     saved = 0
     for row, url in pending:
         try:
+            folder = store.listing_root(state, row)
             occupied = {
-                store.archive_folder(folder, other, previous=previous)
+                store.archive_folder(store.listing_root(state, other, previous=previous), other, previous=previous)
                 for other in state["plugins"]
                 if other is not row and other["slug"]
                 for previous in (False, True)
@@ -86,6 +88,7 @@ def download_pending(session, state, pending, folder, scheduled):
             row["status"] = f"Download failed · {exc}"
         else:
             row["slug"] = slug
+            row["downloaded_root"] = str(folder)
             row["downloaded_subfolder"] = row.get("subfolder", "")
             row["downloaded"] = row["latest"]
             row["status"] = "Downloaded"

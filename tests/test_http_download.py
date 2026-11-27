@@ -173,7 +173,26 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertIn("Theme Name", store.load()["plugins"][0]["status"])
         self.server.theme = True
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
-        self.assertTrue((self.folder / "fixture" / "1.2.7.1.zip").is_file())
+        self.assertTrue((self.folder / "Themes" / "fixture" / "1.2.7.1.zip").is_file())
+
+    def test_legacy_theme_archive_is_kept_when_theme_root_is_set(self):
+        state = store.load()
+        row = state["plugins"][0]
+        row["section"] = catalog.THEME_SECTION
+        row["downloaded"] = "1.2.7.1"
+        target = self.folder / "fixture" / "1.2.7.1.zip"
+        target.parent.mkdir(parents=True)
+        with ZipFile(target, "w") as archive:
+            archive.writestr("fixture/style.css", "/*\nTheme Name: Fixture\nVersion: 1.2.7.1\n*/")
+        state["theme_folder"] = str(self.folder.parent / "Theme ZIPs")
+        store.save(state)
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 0))
+        self.server.theme = True
+        self.server.version = "1.2.8"
+        session.sign_in("member", "fixture-password")
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        self.assertTrue(target.is_file())
+        self.assertTrue((Path(state["theme_folder"]) / "fixture" / "1.2.8.zip").is_file())
 
     def test_expired_session_and_mismatched_zip_leave_download_pending(self):
         session.sign_in("member", "fixture-password")

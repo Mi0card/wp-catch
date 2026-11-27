@@ -13,7 +13,7 @@ Install the system dependencies, then run the app from this directory. Use
 sudo pacman -S --needed python python-pip libnotify
 python -m venv .venv
 .venv/bin/python -m pip install .
-.venv/bin/wp-catch
+./start.sh
 ```
 
 1. Use **Check now** to see the latest versions published in GPLDL's catalog.
@@ -30,7 +30,12 @@ python -m venv .venv
    WP Catch detects the WordPress folder from the ZIP and checks the version in
    the plugin header or the theme’s `style.css`. Use **Edit selected** to change a
    listing or its subfolder. Subfolder edits apply to future downloads. Existing
-   ZIPs stay where they are.
+   ZIPs stay where they are. The **Plugins** tab includes WooCommerce
+   extensions. Use the **Themes** tab for themes. Each tab has its own
+   **Choose folder…** and **Open folder** controls. The default themes folder
+   is `Themes` inside the existing download folder. Drag column dividers to
+   resize them, or click a column heading to sort. The app remembers each
+   table's layout.
 4. Click **Enable 6-hour checks** to run a systemd user timer. Select **Download
    automatically during scheduled checks** to let the timer also download ZIPs.
    The timer runs without the app window while your user service manager is
@@ -46,6 +51,11 @@ If you're upgrading from 0.1.0, run `.venv/bin/python -m pip install --upgrade .
 after pulling the update, then sign in again to create the new session. The
 watchlist, timer and existing ZIPs carry over. The app works without Chromium
 or Playwright.
+
+## Launch after installation
+
+Run `./start.sh` from the checkout, or run it by absolute path from elsewhere.
+It launches the app from the checkout's existing `.venv`.
 
 ## Background check status
 
