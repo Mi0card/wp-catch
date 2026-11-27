@@ -1,4 +1,5 @@
 import io
+import os
 import tempfile
 import threading
 import unittest
@@ -129,7 +130,8 @@ class HTTPDownloadTests(unittest.TestCase):
 
     def test_persisted_session_downloads_once_and_retains_previous_zip(self):
         session.sign_in("member", "fixture-password")
-        self.assertEqual(self.session_file.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(self.session_file.stat().st_mode & 0o777, 0o600)
         self.assertNotIn("fixture-password", self.session_file.read_text())
         with patch.object(worker, "notify"):
             self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
@@ -193,6 +195,25 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
         self.assertTrue(target.is_file())
         self.assertTrue((Path(state["theme_folder"]) / "fixture" / "1.2.8.zip").is_file())
+
+    def test_single_listing_download_honors_folder_override(self):
+        state = store.load()
+        destination = self.folder.parent / "Custom downloads"
+        row = store.plugin(NAME, section=SECTION, subfolder="Group", download_folder=str(destination))
+        untouched = store.plugin("Not selected", section=SECTION)
+        state["plugins"] = [row, untouched]
+        store.save(state)
+        key = store.listing_key(row)
+        self.assertEqual(worker.check(listing_key=key), (1, 0, 0))
+        session.sign_in("member", "fixture-password")
+        self.assertEqual(worker.check(download_requested=True, listing_key=key), (1, 1, 0))
+        saved = store.load()
+        self.assertEqual(saved["plugins"][1], untouched)
+        self.assertEqual(saved["last_check"], "")
+        self.assertEqual(saved["plugins"][0]["downloaded_root"], str(destination))
+        self.assertTrue((destination / "Group" / "fixture" / "1.2.7.1.zip").is_file())
+        with self.assertRaises(ValueError):
+            store.plugin(NAME, download_folder="relative/path")
 
     def test_expired_session_and_mismatched_zip_leave_download_pending(self):
         session.sign_in("member", "fixture-password")

@@ -1,4 +1,3 @@
-import fcntl
 import json
 import os
 from contextlib import contextmanager
@@ -7,8 +6,17 @@ from tempfile import NamedTemporaryFile
 
 from .catalog import THEME_SECTION
 
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "wp-catch"
-DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "wp-catch"
+if os.name == "nt":
+    import msvcrt
+
+    CONFIG = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "WP Catch"
+    DATA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "WP Catch"
+else:
+    import fcntl
+
+    CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "wp-catch"
+    DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "wp-catch"
+
 STATE = CONFIG / "watchlist.json"
 PLUGIN_SECTION = "WordPress plugins"
 
@@ -20,10 +28,19 @@ def subfolder_name(value):
     return name
 
 
-def plugin(name, slug="", section=PLUGIN_SECTION, subfolder=""):
+def plugin(name, slug="", section=PLUGIN_SECTION, subfolder="", *, download_folder=""):
+    download_folder = download_folder.strip()
+    if download_folder:
+        try:
+            path = Path(download_folder).expanduser()
+        except RuntimeError as exc:
+            raise ValueError("Enter a full download folder path.") from exc
+        if not path.is_absolute() or "\0" in str(path):
+            raise ValueError("Enter a full download folder path.")
+        download_folder = str(path)
     return {
         "name": name, "slug": slug, "section": section, "subfolder": subfolder_name(subfolder),
-        "latest": "", "downloaded": "", "status": "Waiting for check",
+        "download_folder": download_folder, "latest": "", "downloaded": "", "status": "Waiting for check",
     }
 
 
@@ -41,7 +58,8 @@ def download_root(state, *, theme=False):
 def listing_root(state, row, *, previous=False):
     if previous:
         return Path(row.get("downloaded_root", state["folder"])).expanduser()
-    return download_root(state, theme=row["section"] == THEME_SECTION)
+    override = row.get("download_folder")
+    return Path(override) if override else download_root(state, theme=row["section"] == THEME_SECTION)
 
 
 def archive_folder(root, row, *, previous=False):
@@ -81,9 +99,13 @@ def save(state):
 @contextmanager
 def lock():
     CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (CONFIG / "work.lock").open("a") as handle:
+    with (CONFIG / "work.lock").open("a+b") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError) as exc:
             raise RuntimeError("WP Catch is busy. Wait for the current operation to finish.") from exc
         yield

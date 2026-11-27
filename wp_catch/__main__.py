@@ -46,12 +46,15 @@ def main():
     actions.add_argument("--catalog", choices=CATALOGS, help=argparse.SUPPRESS)
     actions.add_argument("--enable-timer", action="store_true", help="Enable checks every six hours")
     actions.add_argument("--disable-timer", action="store_true", help="Disable background checks")
+    parser.add_argument("--listing", nargs=2, metavar=("CATALOG", "NAME"), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.listing and not (args.check or args.download):
+        parser.error("--listing requires --check or --download")
     try:
         if args.enable_timer or args.disable_timer:
             configure_timer(args.enable_timer)
         elif args.match_import:
-            print(json.dumps(match_import(sys.stdin.read())))
+            print(json.dumps(match_import(sys.stdin.buffer.read().decode("utf-8"))))
         elif args.catalog:
             print(json.dumps(sorted({item.name for item in fetch_catalog(args.catalog)})))
         elif args.sign_in:
@@ -68,7 +71,8 @@ def main():
         elif args.check or args.download or args.scheduled:
             from .worker import check
 
-            pending, saved, errors = check(args.download, args.scheduled)
+            key = tuple(args.listing) if args.listing else None
+            pending, saved, errors = check(args.download, args.scheduled, key)
             print(f"Checked the watchlist. {saved} downloaded, {pending - saved} pending, {errors} catalog error(s).")
             return int(bool(errors))
         else:

@@ -1,6 +1,6 @@
 # WP Catch
 
-A Linux desktop watchlist and ZIP downloader for WordPress plugins and themes on GPLDL.
+A desktop watchlist and ZIP downloader for WordPress plugins and themes on GPLDL.
 The initial watchlist includes Elementor Pro, JetEngine, and JetSmartFilters.
 The watchlist supports the WordPress plugins, WordPress themes, and WooCommerce extensions catalogs.
 
@@ -29,18 +29,22 @@ python -m venv .venv
    saved under `<download folder>/<optional subfolder>/<WordPress folder>/<version>.zip`.
    WP Catch detects the WordPress folder from the ZIP and checks the version in
    the plugin header or the theme’s `style.css`. Use **Edit selected** to change a
-   listing or its subfolder. Subfolder edits apply to future downloads. Existing
+   listing, its optional download folder override, or its subfolder. An override
+   replaces the tab's download folder. The subfolder, if set, goes inside it.
+   Folder changes apply to future downloads. Existing
    ZIPs stay where they are. The **Plugins** tab includes WooCommerce
    extensions. Use the **Themes** tab for themes. Each tab has its own
    **Choose folder…** and **Open folder** controls. The default themes folder
    is `Themes` inside the existing download folder. Drag column dividers to
    resize them, or click a column heading to sort. The app remembers each
-   table's layout.
-4. Click **Enable 6-hour checks** to run a systemd user timer. Select **Download
+   table's layout. Right-click an entry for a one-time check, ZIP download, or
+   confirmed removal from the watchlist.
+4. On Linux with systemd, click **Enable 6-hour checks** to run a systemd user timer. Select **Download
    automatically during scheduled checks** to let the timer also download ZIPs.
    The timer runs without the app window while your user service manager is
    active. Closing your laptop or shutting down pauses work until it is running
-   again. Use **Disable checks** before moving or removing the virtual environment.
+   again. The status beside the buttons shows whether the timer is enabled and
+   running. Use **Disable checks** before moving or removing the virtual environment.
 
 If the session expires, use **Sign in to GPLDL** again. If GPLDL asks for a
 browser-only verification or your membership cannot access a listing, check the
@@ -52,6 +56,24 @@ after pulling the update, then sign in again to create the new session. The
 watchlist, timer and existing ZIPs carry over. The app works without Chromium
 or Playwright.
 
+## Run on Windows
+
+Install Python 3.11 or newer, then open PowerShell in the WP Catch checkout and run:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\start.ps1
+```
+
+If PowerShell blocks scripts on your computer, launch directly with
+`.\.venv\Scripts\wp-catch.exe`. To update an existing installation, pull the
+latest source and run `.\.venv\Scripts\python.exe -m pip install --upgrade .`.
+
+Windows supports manual checks and downloads. The six-hour timer uses systemd
+on Linux. Windows keeps the watchlist in `%APPDATA%\WP Catch` and the GPLDL
+session in `%LOCALAPPDATA%\WP Catch`.
+
 ## Launch after installation
 
 Run `./start.sh` from the checkout, or run it by absolute path from elsewhere.
@@ -59,7 +81,8 @@ It launches the app from the checkout's existing `.venv`.
 
 The window's minimize button hides WP Catch in the system tray when your desktop
 has one. Click the tray icon or choose **Open WP Catch** to restore the window.
-To exit, close the window or choose **Quit** from the tray menu. On desktops
+WP Catch remembers your window size between launches. To exit, close the window
+or choose **Quit** from the tray menu. On desktops
 without a tray, minimize works normally.
 
 ## Background check status

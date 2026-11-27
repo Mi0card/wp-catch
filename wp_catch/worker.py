@@ -18,14 +18,19 @@ def notify(title, message):
             pass
 
 
-def check(download_requested=False, scheduled=False):
+def check(download_requested=False, scheduled=False, listing_key=None):
     with store.lock():
         state = store.load()
+        rows = state["plugins"]
+        if listing_key is not None:
+            rows = [row for row in rows if store.listing_key(row) == listing_key]
+            if not rows:
+                raise ValueError("This listing is no longer on the watchlist.")
         wants_download = download_requested or (scheduled and state["auto_download"])
         session = Session() if wants_download else None
         sections = {}
         errors = {}
-        for section in dict.fromkeys(row["section"] for row in state["plugins"]):
+        for section in dict.fromkeys(row["section"] for row in rows):
             try:
                 listings = fetch_catalog(section, session=session)
                 entries = {}
@@ -36,7 +41,7 @@ def check(download_requested=False, scheduled=False):
                 errors[section] = str(exc)
 
         pending = []
-        for row in state["plugins"]:
+        for row in rows:
             section = row["section"]
             if section in errors:
                 row["status"] = f"Check failed · {errors[section]}"
@@ -61,7 +66,8 @@ def check(download_requested=False, scheduled=False):
             else:
                 row["status"] = "Downloaded" if latest == downloaded else "Local version is newer"
 
-        state["last_check"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        if listing_key is None:
+            state["last_check"] = datetime.now().astimezone().isoformat(timespec="seconds")
         store.save(state)
         saved = 0
         if pending and session:

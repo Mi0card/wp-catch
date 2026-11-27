@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,13 @@ class AddListing(QDialog):
         self.name.lineEdit().setPlaceholderText("Type or select a GPLDL listing name")
         self.subfolder = QLineEdit()
         self.subfolder.setPlaceholderText("Optional, e.g. Crocoblock")
+        self.download_folder = QLineEdit()
+        self.download_folder.setPlaceholderText("Optional, uses the tab folder when blank")
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.choose_download_folder)
+        destination = QHBoxLayout()
+        destination.addWidget(self.download_folder, 1)
+        destination.addWidget(browse)
         self.status = QLabel()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -45,6 +53,7 @@ class AddListing(QDialog):
         layout = QFormLayout(self)
         layout.addRow("Catalog", self.source)
         layout.addRow("Listing", self.name)
+        layout.addRow("Download folder override", destination)
         layout.addRow("Download subfolder", self.subfolder)
         layout.addRow(self.status)
         layout.addRow(buttons)
@@ -52,10 +61,16 @@ class AddListing(QDialog):
         if entry:
             self.source.setCurrentText(entry["section"])
             self.subfolder.setText(entry.get("subfolder", ""))
+            self.download_folder.setText(entry.get("download_folder", ""))
         self.source.currentTextChanged.connect(self.load_catalog)
         self.load_catalog(self.source.currentText())
         if entry:
             self.name.setEditText(entry["name"])
+
+    def choose_download_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Choose download folder override", self.download_folder.text())
+        if folder:
+            self.download_folder.setText(folder)
 
     def load_catalog(self, section):
         if self.job:
@@ -95,6 +110,7 @@ class AddListing(QDialog):
         try:
             self.listing = store.plugin(
                 name, section=self.source.currentText(), subfolder=self.subfolder.text(),
+                download_folder=self.download_folder.text(),
             )
         except ValueError as exc:
             self.status.setText(str(exc))
@@ -169,15 +185,21 @@ class Window(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("WP Catch")
-        self.resize(1040, 440)
+        self.resize(1200, 680)
         self.job = None
         self.snapshot = None
         self.settings = QSettings("WP Catch", "WP Catch")
+        geometry = self.settings.value("window-geometry")
+        if isinstance(geometry, QByteArray):
+            self.restoreGeometry(geometry)
         self.tabs = QTabWidget()
         self.plugins_table = WatchlistTable(self.settings, "plugins-header")
         self.themes_table = WatchlistTable(self.settings, "themes-header")
         self.tabs.addTab(self.plugins_table, "Plugins")
         self.tabs.addTab(self.themes_table, "Themes")
+        for table in (self.plugins_table, self.themes_table):
+            table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            table.customContextMenuRequested.connect(lambda point, table=table: self.listing_menu(table, point))
 
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
@@ -214,16 +236,34 @@ class Window(QWidget):
         layout.addLayout(folder_controls)
 
         background = QHBoxLayout()
-        self.automatic = QCheckBox("Download automatically during scheduled checks")
+        self.automatic = QCheckBox("Download automatically during scheduled checks", self)
         self.automatic.toggled.connect(self.set_automatic)
         self.actions.append(self.automatic)
         background.addWidget(self.automatic)
         background.addStretch()
-        for label, arg in (("Enable 6-hour checks", "--enable-timer"), ("Disable checks", "--disable-timer")):
-            button = QPushButton(label)
-            button.clicked.connect(lambda checked=False, flag=arg: self.launch(flag, "Updating background checks…"))
-            background.addWidget(button)
-            self.actions.append(button)
+        self.timer_status = QLabel()
+        self.timer_status.setTextFormat(Qt.TextFormat.PlainText)
+        background.addWidget(self.timer_status)
+        self.systemctl = shutil.which("systemctl") if sys.platform.startswith("linux") else None
+        self.timer_query = QProcess(self)
+        self.timer_query.finished.connect(self.timer_status_received)
+        self.timer_query.errorOccurred.connect(self.timer_status_error)
+        self.timer_poller = QTimer(self)
+        self.timer_poller.timeout.connect(self.refresh_timer_status)
+        if self.systemctl:
+            self.timer_status.setText("6-hour checks: checking…")
+            for label, arg in (("Enable 6-hour checks", "--enable-timer"), ("Disable checks", "--disable-timer")):
+                button = QPushButton(label)
+                button.clicked.connect(lambda checked=False, flag=arg: self.launch(flag, "Updating background checks…"))
+                self.actions.append(button)
+                background.addWidget(button)
+            self.timer_poller.start(15_000)
+            self.refresh_timer_status()
+        else:
+            background.removeWidget(self.automatic)
+            self.automatic.hide()
+            self.actions.remove(self.automatic)
+            self.timer_status.setText("6-hour checks: requires Linux with systemd")
         layout.addLayout(background)
         self.summary = QLabel()
         self.message = QLabel()
@@ -237,10 +277,10 @@ class Window(QWidget):
 
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip("WP Catch")
-        menu = QMenu(self)
-        menu.addAction("Open WP Catch", self.restore_from_tray)
-        menu.addAction("Quit", self.quit_from_tray)
-        self.tray.setContextMenu(menu)
+        self.tray_menu = QMenu(self)
+        self.tray_menu.addAction("Open WP Catch", self.restore_from_tray)
+        self.tray_menu.addAction("Quit", self.quit_from_tray)
+        self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self.tray_activated)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
@@ -248,7 +288,7 @@ class Window(QWidget):
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
-            QTimer.singleShot(0, self.minimize_to_tray)
+            QTimer.singleShot(0, self, self.minimize_to_tray)
 
     def minimize_to_tray(self):
         if self.isMinimized() and self.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
@@ -268,8 +308,38 @@ class Window(QWidget):
     def quit_from_tray(self):
         if self.job:
             self.restore_from_tray()
-        if self.close():
-            QApplication.instance().quit()
+        QTimer.singleShot(0, self, self.close)
+
+    def refresh_timer_status(self):
+        if self.systemctl and self.timer_query.state() == QProcess.ProcessState.NotRunning:
+            self.timer_query.start(self.systemctl, [
+                "--user", "show", "wp-catch.timer",
+                "--property=LoadState", "--property=UnitFileState", "--property=ActiveState",
+            ])
+
+    def timer_status_received(self, code):
+        output = bytes(self.timer_query.readAllStandardOutput()).decode(errors="replace")
+        error = bytes(self.timer_query.readAllStandardError()).decode(errors="replace").strip()
+        values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+        load = values.get("LoadState")
+        if load == "not-found":
+            status = "Disabled"
+        elif code or not load:
+            status = "Unavailable"
+        else:
+            enabled = values.get("UnitFileState") in {"enabled", "enabled-runtime"}
+            active = values.get("ActiveState") == "active"
+            if enabled:
+                status = "Enabled" if active else "Enabled, timer stopped"
+            else:
+                status = "Running for this session" if active else "Disabled"
+        self.timer_status.setText(f"6-hour checks: {status}")
+        self.timer_status.setToolTip(error if status == "Unavailable" else "")
+
+    def timer_status_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.timer_status.setText("6-hour checks: Unavailable")
+            self.timer_status.setToolTip(self.timer_query.errorString())
 
     def refresh(self):
         try:
@@ -351,23 +421,61 @@ class Window(QWidget):
             if new_key == old_key:
                 row = rows[index]
                 if row["downloaded"]:
+                    row.setdefault("downloaded_root", str(store.listing_root(state, row, previous=True)))
                     row.setdefault("downloaded_subfolder", row.get("subfolder", ""))
                 row["subfolder"] = new["subfolder"]
+                row["download_folder"] = new["download_folder"]
             else:
                 rows[index] = new
 
         self.apply(update)
 
-    def remove(self):
+    def listing_menu(self, table, point):
+        item = table.itemAt(point)
+        if self.job or item is None:
+            return
+        table.selectRow(item.row())
         entry = self.selected_listing()
         if not entry:
             return
+        menu = QMenu(self)
+        check = menu.addAction("Check now")
+        download = menu.addAction("Download latest ZIP")
+        menu.addSeparator()
+        remove = menu.addAction("Remove from watchlist…")
+        action = menu.exec(table.viewport().mapToGlobal(point))
+        menu.deleteLater()
+
         key = store.listing_key(entry)
+        if action is check:
+            self.launch("--check", f"Checking {entry['name']}…", arguments=("--listing", *key))
+        elif action is download:
+            self.launch("--download", f"Checking and downloading {entry['name']}…", arguments=("--listing", *key))
+        elif action is remove:
+            self.remove_listing(entry)
 
-        def remove_listing(state):
-            state["plugins"] = [row for row in state["plugins"] if store.listing_key(row) != key]
+    def remove(self):
+        entry = self.selected_listing()
+        if entry:
+            self.remove_listing(entry)
 
-        self.apply(remove_listing)
+    def remove_listing(self, entry):
+        confirm = QMessageBox(self)
+        confirm.setWindowTitle("Remove listing")
+        confirm.setTextFormat(Qt.TextFormat.PlainText)
+        confirm.setText(f"Remove {entry['name']} from the watchlist?")
+        confirm.setInformativeText("Downloaded ZIPs will stay on disk.")
+        confirm.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+        confirm.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        confirmed = confirm.exec() == QMessageBox.StandardButton.Yes
+        confirm.deleteLater()
+        if confirmed:
+            key = store.listing_key(entry)
+
+            def remove(state):
+                state["plugins"] = [row for row in state["plugins"] if store.listing_key(row) != key]
+
+            self.apply(remove)
 
     def import_list(self):
         dialog = QDialog(self)
@@ -520,12 +628,13 @@ class Window(QWidget):
             self.launch("--sign-in", "Signing in to GPLDL…", payload)
         dialog.deleteLater()
 
-    def launch(self, arg, label, payload=None, callback=None):
+    def launch(self, arg, label, payload=None, callback=None, *, arguments=()):
         if self.job:
             return
         self.message.setText(label)
-        job = self.job = process(self, arg)
+        job = self.job = process(self, arg, *arguments)
         job.finished.connect(lambda code: self.finished(code, callback))
+        job.errorOccurred.connect(self.job_error)
         if payload is not None:
             def send_input():
                 nonlocal payload
@@ -538,6 +647,12 @@ class Window(QWidget):
             action.setEnabled(False)
         job.start()
 
+    def job_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            detail = self.job.errorString()
+            self.finished(1)
+            self.message.setText(detail)
+
     def finished(self, code, callback=None):
         job, self.job = self.job, None
         error = bytes(job.readAllStandardError()).decode(errors="replace").strip()
@@ -548,6 +663,7 @@ class Window(QWidget):
         for action in self.actions:
             action.setEnabled(True)
         self.refresh()
+        self.refresh_timer_status()
         if not code and callback:
             callback(output)
 
@@ -556,8 +672,16 @@ class Window(QWidget):
             QMessageBox.information(self, "WP Catch", "Finish the current action before closing WP Catch.")
             event.ignore()
         else:
+            self.settings.setValue("window-geometry", self.saveGeometry())
             self.plugins_table.save_layout()
             self.themes_table.save_layout()
+            self.settings.sync()
+            self.poller.stop()
+            self.timer_poller.stop()
+            if self.timer_query.state() != QProcess.ProcessState.NotRunning:
+                self.timer_query.kill()
+                self.timer_query.waitForFinished(1000)
+            self.tray.setContextMenu(None)
             self.tray.hide()
             super().closeEvent(event)
 
@@ -566,6 +690,9 @@ def run():
     app = QApplication(sys.argv[:1])
     app.setApplicationName("WP Catch")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.png"))))
+    app.setQuitOnLastWindowClosed(False)
     window = Window()
+    window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    window.destroyed.connect(app.quit)
     window.show()
     return app.exec()
