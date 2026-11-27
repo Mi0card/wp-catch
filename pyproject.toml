@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wp-catch"
-version = "0.5.0"
+version = "0.5.1"
 description = "Linux desktop watchlist and ZIP downloader for WordPress plugins and themes on GPLDL"
 readme = "README.md"
 requires-python = ">=3.11"

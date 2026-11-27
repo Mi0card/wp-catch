@@ -4,12 +4,12 @@ from datetime import datetime
 from pathlib import Path
 
 from packaging.version import Version
-from PySide6.QtCore import QByteArray, QProcess, QSettings, QTimer, QUrl, Qt
+from PySide6.QtCore import QByteArray, QEvent, QProcess, QSettings, QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
+    QPushButton, QSystemTrayIcon, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import store
@@ -234,6 +234,42 @@ class Window(QWidget):
         self.poller = QTimer(self)
         self.poller.timeout.connect(self.refresh)
         self.poller.start(2500)
+
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        self.tray.setToolTip("WP Catch")
+        menu = QMenu(self)
+        menu.addAction("Open WP Catch", self.restore_from_tray)
+        menu.addAction("Quit", self.quit_from_tray)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(self.tray_activated)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
+            QTimer.singleShot(0, self.minimize_to_tray)
+
+    def minimize_to_tray(self):
+        if self.isMinimized() and self.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.show()
+            self.hide()
+
+    def restore_from_tray(self):
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.restore_from_tray()
+
+    def quit_from_tray(self):
+        if self.job:
+            self.restore_from_tray()
+        if self.close():
+            QApplication.instance().quit()
 
     def refresh(self):
         try:
@@ -522,6 +558,7 @@ class Window(QWidget):
         else:
             self.plugins_table.save_layout()
             self.themes_table.save_layout()
+            self.tray.hide()
             super().closeEvent(event)
 
 

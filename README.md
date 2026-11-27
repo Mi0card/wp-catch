@@ -57,6 +57,11 @@ or Playwright.
 Run `./start.sh` from the checkout, or run it by absolute path from elsewhere.
 It launches the app from the checkout's existing `.venv`.
 
+The window's minimize button hides WP Catch in the system tray when your desktop
+has one. Click the tray icon or choose **Open WP Catch** to restore the window.
+To exit, close the window or choose **Quit** from the tray menu. On desktops
+without a tray, minimize works normally.
+
 ## Background check status
 
 ```bash
