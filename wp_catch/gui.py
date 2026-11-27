@@ -211,9 +211,7 @@ class Window(QWidget):
             table.customContextMenuRequested.connect(lambda point, table=table: self.listing_menu(table, point))
 
         layout = QVBoxLayout(self)
-        self.list_controls = QWidget()
-        controls = QHBoxLayout(self.list_controls)
-        controls.setContentsMargins(0, 0, 0, 0)
+        controls = QHBoxLayout()
         self.actions = []
         for label, callback in (
             ("Check now", lambda: self.launch("--check", "Checking GPLDL…")),
@@ -228,19 +226,20 @@ class Window(QWidget):
             controls.addWidget(button)
             self.actions.append(button)
         controls.addStretch()
-        layout.addWidget(self.list_controls)
+        settings = QPushButton("Settings…")
+        settings.clicked.connect(self.open_settings)
+        controls.addWidget(settings)
+        layout.addLayout(controls)
         layout.addWidget(self.tabs)
 
-        self.list_folder_controls = QWidget()
-        folder_controls = QHBoxLayout(self.list_folder_controls)
-        folder_controls.setContentsMargins(0, 0, 0, 0)
+        folder_controls = QHBoxLayout()
         self.folder_label = QLabel()
         self.folder_label.setTextFormat(Qt.TextFormat.PlainText)
         open_folder = QPushButton("Open folder")
         open_folder.clicked.connect(self.open_folder)
         folder_controls.addWidget(self.folder_label, 1)
         folder_controls.addWidget(open_folder)
-        layout.addWidget(self.list_folder_controls)
+        layout.addLayout(folder_controls)
 
         self.systemctl = shutil.which("systemctl") if sys.platform.startswith("linux") else None
         self.timer_query = QProcess(self)
@@ -248,9 +247,11 @@ class Window(QWidget):
         self.timer_query.errorOccurred.connect(self.timer_status_error)
         self.timer_poller = QTimer(self)
         self.timer_poller.timeout.connect(self.refresh_timer_status)
-        self.settings_tab = self.build_settings()
-        self.tabs.addTab(self.settings_tab, "Settings")
-        self.tabs.currentChanged.connect(self.update_tab_controls)
+        self.settings_dialog = self.build_settings()
+        self.tabs.currentChanged.connect(self.update_folder_label)
+        self.account_query = process(self, "--account-status")
+        self.account_query.finished.connect(self.account_status_received)
+        self.account_query.errorOccurred.connect(self.account_status_error)
         if self.systemctl:
             self.timer_poller.start(15_000)
             self.refresh_timer_status()
@@ -273,8 +274,10 @@ class Window(QWidget):
         self.refresh()
 
     def build_settings(self):
-        tab = QWidget()
-        layout = QVBoxLayout(tab)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("WP Catch Settings")
+        dialog.resize(680, 430)
+        layout = QVBoxLayout(dialog)
         downloads = QGroupBox("Downloads")
         folders = QFormLayout(downloads)
         self.folder_paths = {}
@@ -293,7 +296,11 @@ class Window(QWidget):
         sign_in = QPushButton("Sign in to GPLDL")
         sign_in.clicked.connect(self.sign_in)
         self.actions.append(sign_in)
-        folders.addRow("Account", sign_in)
+        account = QVBoxLayout()
+        account.addWidget(sign_in, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.settings_account_status = QLabel("Checking…")
+        account.addWidget(self.settings_account_status)
+        folders.addRow("GPLDL account", account)
         layout.addWidget(downloads)
 
         schedule = QGroupBox("Scheduled checks")
@@ -335,8 +342,36 @@ class Window(QWidget):
         tray_layout.addWidget(self.minimize_option)
         tray_layout.addWidget(self.close_option)
         layout.addWidget(tray)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
         layout.addStretch()
-        return tab
+        layout.addWidget(buttons)
+        return dialog
+
+    def open_settings(self):
+        self.refresh_account_status()
+        self.settings_dialog.open()
+
+    def refresh_account_status(self):
+        if self.account_query.state() == QProcess.ProcessState.NotRunning:
+            self.set_account_status("Checking…")
+            self.account_query.start()
+
+    def set_account_status(self, status, detail=""):
+        self.settings_account_status.setText(status)
+        self.settings_account_status.setToolTip(detail)
+
+    def account_status_received(self, code):
+        status = bytes(self.account_query.readAllStandardOutput()).decode(errors="replace").strip()
+        error = bytes(self.account_query.readAllStandardError()).decode(errors="replace").strip()
+        if code or status not in {"Signed in", "Signed out"}:
+            self.set_account_status("Could not verify", error)
+        else:
+            self.set_account_status(status)
+
+    def account_status_error(self, error):
+        if error == QProcess.ProcessError.FailedToStart:
+            self.set_account_status("Could not verify", self.account_query.errorString())
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -416,7 +451,7 @@ class Window(QWidget):
             (themes if row["section"] == THEME_SECTION else plugins).append(row)
         self.plugins_table.populate(plugins)
         self.themes_table.populate(themes)
-        self.update_tab_controls()
+        self.update_folder_label()
         for theme, label in self.folder_paths.items():
             label.setText(str(store.download_root(state, theme=theme)))
         for checkbox, checked in (
@@ -665,11 +700,8 @@ class Window(QWidget):
     def on_themes_tab(self):
         return self.tabs.currentWidget() is self.themes_table
 
-    def update_tab_controls(self):
-        in_watchlist = self.tabs.currentWidget() is not self.settings_tab
-        self.list_controls.setVisible(in_watchlist)
-        self.list_folder_controls.setVisible(in_watchlist)
-        if in_watchlist and self.snapshot:
+    def update_folder_label(self):
+        if self.snapshot:
             theme = self.on_themes_tab()
             root = store.download_root(self.snapshot, theme=theme)
             self.folder_label.setText(f"{'Themes' if theme else 'Plugins'} folder · {root}")
@@ -708,7 +740,7 @@ class Window(QWidget):
         self.apply(lambda state: state.update({key: value}))
 
     def sign_in(self):
-        dialog = QDialog(self)
+        dialog = QDialog(self.settings_dialog)
         dialog.setWindowTitle("Sign in to GPLDL")
         layout = QFormLayout(dialog)
         username = QLineEdit(dialog)
@@ -771,6 +803,8 @@ class Window(QWidget):
             action.setEnabled(True)
         self.refresh()
         self.refresh_timer_status()
+        if self.settings_dialog.isVisible():
+            self.refresh_account_status()
         if not code and callback:
             callback(output)
 
@@ -791,9 +825,10 @@ class Window(QWidget):
             self.settings.sync()
             self.poller.stop()
             self.timer_poller.stop()
-            if self.timer_query.state() != QProcess.ProcessState.NotRunning:
-                self.timer_query.kill()
-                self.timer_query.waitForFinished(1000)
+            for query in (self.timer_query, self.account_query):
+                if query.state() != QProcess.ProcessState.NotRunning:
+                    query.kill()
+                    query.waitForFinished(1000)
             self.tray.setContextMenu(None)
             self.tray.hide()
             super().closeEvent(event)

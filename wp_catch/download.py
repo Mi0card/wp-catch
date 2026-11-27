@@ -52,6 +52,11 @@ def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False) 
 
 MAX_ZIP_BYTES = 512 * 1024 * 1024
 CHUNK_SIZE = 128 * 1024
+PREMIUM_REQUIRED = "Premium GPLDL membership required"
+
+
+class PremiumRequired(Exception):
+    pass
 
 
 def save_response(session, url, path):
@@ -60,6 +65,8 @@ def save_response(session, url, path):
             prefix = response.read(4)
             if prefix != b"PK\x03\x04":
                 page = urlsplit(response.geturl()).path.rstrip("/")
+                if page == "/donations":
+                    raise PremiumRequired(PREMIUM_REQUIRED)
                 if page in {"/sign-in", "/wp-login.php", "/memberships"}:
                     raise SignInRequired("Sign in again or check your GPLDL membership.")
                 raise ValueError("GPLDL returned a page instead of the ZIP. Check the listing on GPLDL.")

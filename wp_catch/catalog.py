@@ -15,15 +15,16 @@ CATALOGS = {
     "WooCommerce extensions": f"{BASE}/repository/download-premium-woocommerce-extensions/",
 }
 LIMIT = 16 * 1024 * 1024
-USER_AGENT = "WP Catch/0.4 (desktop plugin watcher)"
+USER_AGENT = "WP Catch/0.6 (desktop plugin watcher)"
 
 
 @dataclass(frozen=True)
 class Listing:
     name: str
     version: str
-    download_url: str
+    download_url: str | None
     short_name: str = ""
+    premium: bool = False
 
 
 def is_gpldl_url(url):
@@ -38,20 +39,29 @@ def parse_catalog(html: bytes, url: str) -> list[Listing]:
     listings = []
     for item in soup.select(".gpldlitem[data-sortname]"):
         version = item.select_one('[itemprop="productID"]')
-        link = item.select_one(".inf a[href]")
-        if version is None or link is None:
+        if version is None:
             continue
         raw_version = version.get_text(strip=True)
         try:
             Version(raw_version)
         except InvalidVersion:
             continue
-        destination = urljoin(url, link["href"])
-        if not is_gpldl_url(destination):
-            continue
+        destination = None
+        info = item.select_one(".inf")
+        premium = item.select_one('[itemprop="category"][content="Special-Gifts"]') is not None
+        if info:
+            premium = premium or re.search(r"\bdonate\b", info.get_text(" ", strip=True), re.IGNORECASE) is not None
+            for link in info.select("a[href]"):
+                target = urljoin(url, link["href"])
+                if not is_gpldl_url(target):
+                    continue
+                if urlsplit(target).path.rstrip("/") == "/donations":
+                    premium = True
+                elif destination is None and link.get_text(" ", strip=True).casefold().startswith("download"):
+                    destination = target
         label = item.select_one('.toggle[itemprop="name"]')
         short_name = label.get("content", "") if label else ""
-        listings.append(Listing(item["data-sortname"].strip(), raw_version, destination, short_name))
+        listings.append(Listing(item["data-sortname"].strip(), raw_version, destination, short_name, premium))
     if not listings:
         raise ValueError("No versioned GPLDL listings found. The catalog may have changed.")
     return listings

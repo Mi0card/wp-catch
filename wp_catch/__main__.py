@@ -44,6 +44,7 @@ def main():
     actions.add_argument("--check", action="store_true", help="Check watched versions")
     actions.add_argument("--download", action="store_true", help="Check and download pending ZIPs")
     actions.add_argument("--scheduled", action="store_true", help="Run one background check")
+    actions.add_argument("--account-status", action="store_true", help=argparse.SUPPRESS)
     actions.add_argument("--sign-in", action="store_true", help="Sign in to GPLDL and save the session")
     actions.add_argument("--match-import", action="store_true", help=argparse.SUPPRESS)
     actions.add_argument("--catalog", choices=CATALOGS, help=argparse.SUPPRESS)
@@ -60,6 +61,10 @@ def main():
             print(json.dumps(match_import(sys.stdin.buffer.read().decode("utf-8"))))
         elif args.catalog:
             print(json.dumps(sorted({item.name for item in fetch_catalog(args.catalog)})))
+        elif args.account_status:
+            from .session import account_is_signed_in
+
+            print("Signed in" if account_is_signed_in() else "Signed out")
         elif args.sign_in:
             from .session import sign_in
 

@@ -24,7 +24,8 @@ python -m venv .venv
    adding them. Duplicate, unmatched and ambiguous entries are shown separately.
 2. Under **Settings**, click **Sign in to GPLDL** and enter your GPLDL credentials. The app sends
    them to GPLDL over HTTPS and saves the session cookie locally. It does not
-   store your password.
+   store your password. Status below the sign-in button shows whether GPLDL
+   accepts the current session.
 3. Click **Download pending** to try your first authenticated download. ZIPs are
    saved under `<download folder>/<optional subfolder>/<WordPress folder>-<version>.zip`.
    WP Catch detects the WordPress folder from the ZIP and checks the version in
@@ -34,7 +35,9 @@ python -m venv .venv
    The **Folder override** column shows a dot when an entry uses a custom
    location. Hover over the dot to see the path. Folder changes apply to future
    downloads. Existing ZIPs stay where they are, and WP Catch recognizes older
-   downloads in plugin folders. If a saved ZIP is deleted, the entry becomes
+   downloads in plugin folders. Listings that show **Donate** instead of
+   **Download** still get version checks and display **Premium GPLDL membership
+   required**. If a saved ZIP is deleted, the entry becomes
    pending again. Right-click an entry to edit it, check it once, download the
    latest ZIP again, show its ZIP in the file manager, or remove the entry.
    The **Plugins** tab includes WooCommerce extensions. Under **Settings**,

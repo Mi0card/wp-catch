@@ -6,7 +6,7 @@ from packaging.version import Version
 
 from . import store
 from .catalog import fetch_catalog
-from .download import download
+from .download import PREMIUM_REQUIRED, PremiumRequired, download
 from .session import Session, SignInRequired
 
 
@@ -27,12 +27,12 @@ def check(download_requested=False, scheduled=False, listing_key=None):
             if not rows:
                 raise ValueError("This listing is no longer on the watchlist.")
         wants_download = download_requested or (scheduled and state["auto_download"])
-        session = Session() if wants_download else None
+        session = Session()
         sections = {}
         errors = {}
         for section in dict.fromkeys(row["section"] for row in rows):
             try:
-                listings = fetch_catalog(section, session=session)
+                listings = fetch_catalog(section, session=session if session.signed_in else None)
                 entries = {}
                 for item in listings:
                     entries.setdefault(item.name, set()).add(item)
@@ -57,8 +57,13 @@ def check(download_requested=False, scheduled=False, listing_key=None):
             latest = Version(row["latest"])
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
             if downloaded is None or latest > downloaded or (force_download and latest == downloaded):
-                row["status"] = "Download pending"
-                pending.append((row, listing.download_url))
+                if listing.premium and (not listing.download_url or not session.signed_in):
+                    row["status"] = PREMIUM_REQUIRED
+                elif listing.download_url:
+                    row["status"] = "Download pending"
+                    pending.append((row, listing.download_url))
+                else:
+                    row["status"] = "Download link unavailable"
             else:
                 row["status"] = "Downloaded" if latest == downloaded else "Local version is newer"
 
@@ -66,7 +71,7 @@ def check(download_requested=False, scheduled=False, listing_key=None):
             state["last_check"] = datetime.now().astimezone().isoformat(timespec="seconds")
         store.save(state)
         saved = 0
-        if pending and session:
+        if pending and wants_download:
             saved = download_pending(session, state, pending, scheduled, force=force_download)
         return len(pending), saved, len(errors)
 
@@ -85,7 +90,7 @@ def download_pending(session, state, pending, scheduled, *, force=False):
                 if not previous or other["downloaded"]
             }
             slug = download(session, row, folder, url, occupied, force=force)
-        except SignInRequired as exc:
+        except (PremiumRequired, SignInRequired) as exc:
             row["status"] = str(exc)
         except Exception as exc:
             row["status"] = f"Download failed · {exc}"

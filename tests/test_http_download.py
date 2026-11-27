@@ -36,20 +36,31 @@ class GPLDLFixture(BaseHTTPRequestHandler):
                 </form>
             """, [("Set-Cookie", "fixture_test=1; Path=/")])
         elif self.path == "/account/":
-            self.reply(200)
+            authenticated = "wordpress_logged_in_fixture=member" in self.headers.get("Cookie", "")
+            if authenticated and not self.server.expired:
+                self.reply(200, b'<html><body class="page logged-in">Account</body></html>')
+            else:
+                self.reply(200, b'<html><body class="page">Sign in</body></html>')
         elif self.path == "/catalog/":
             authenticated = "wordpress_logged_in_fixture=member" in self.headers.get("Cookie", "")
             path = "/protected-download/" if authenticated else "/memberships/"
             version = self.server.version
+            link = ('<a href="/donations/">Donate</a>' if self.server.donation_button and authenticated
+                    else f'<a href="{path}">Download</a>')
+            category = '<span itemprop="category" content="Special-Gifts"></span>' if self.server.premium else ""
             self.reply(200, f"""
                 <div class="gpldlitem" data-sortname="{NAME}">
                   <span class="toggle" itemprop="name" content="Fixture"></span>
                   <div class="inf">
                     <span itemprop="productID" content="old">{version}</span>
-                    <a href="{path}">Download</a>
+                    {link}
                   </div>
+                  {category}
                 </div>
             """.encode())
+        elif self.path == "/donations/":
+            self.server.donation_hits += 1
+            self.reply(200, b"<html>Donate</html>")
         elif self.path == "/protected-download/":
             self.server.downloads += 1
             if self.server.expired:
@@ -92,6 +103,9 @@ class HTTPDownloadTests(unittest.TestCase):
         self.server.expired = False
         self.server.theme = False
         self.server.downloads = 0
+        self.server.premium = False
+        self.server.donation_button = False
+        self.server.donation_hits = 0
         runner = threading.Thread(target=self.server.serve_forever, daemon=True)
         runner.start()
         self.addCleanup(self.server.server_close)
@@ -113,6 +127,7 @@ class HTTPDownloadTests(unittest.TestCase):
             ("wp_catch.session.is_gpldl_url", local),
             ("wp_catch.session.is_https_url", local),
             ("wp_catch.session.SIGN_IN", base + "/sign-in/"),
+            ("wp_catch.session.ACCOUNT_URL", base + "/account/"),
             ("wp_catch.session.LOGIN_DOMAINS", {"127.0.0.1"}),
             ("wp_catch.session.SESSION_FILE", self.session_file),
             ("wp_catch.store.CONFIG", root),
@@ -233,6 +248,29 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(worker.check(download_requested=True, listing_key=key), (1, 1, 0))
         self.assertEqual(self.server.downloads, 3)
 
+    def test_premium_listing_stays_watchable_and_only_uses_real_download_button(self):
+        self.server.premium = True
+        self.server.donation_button = True
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 0))
+        row = store.load()["plugins"][0]
+        self.assertEqual(row["latest"], self.server.version)
+        self.assertEqual(row["status"], "Premium GPLDL membership required")
+        session.sign_in("member", "fixture-password")
+        self.server.premium = False  # The Donate button alone also identifies the restriction.
+        self.server.version = "1.2.8"
+        self.assertEqual(worker.check(), (0, 0, 0))
+        self.assertEqual(worker.check(scheduled=True), (0, 0, 0))
+        row = store.load()["plugins"][0]
+        self.assertEqual(row["latest"], "1.2.8")
+        self.assertEqual(row["status"], "Premium GPLDL membership required")
+        self.assertEqual((self.server.downloads, self.server.donation_hits), (0, 0))
+
+        self.server.premium = True
+        self.server.donation_button = False
+        with patch.object(worker, "notify"):
+            self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
+        self.assertTrue((self.folder / "fixture-1.2.8.zip").is_file())
+
     def test_expired_session_and_mismatched_zip_leave_download_pending(self):
         session.sign_in("member", "fixture-password")
         self.server.expired = True
@@ -243,6 +281,14 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
         self.assertIn("Download failed", store.load()["plugins"][0]["status"])
         self.assertFalse(list(self.folder.rglob("*.zip")))
+
+    def test_account_status_uses_server_session(self):
+        self.assertFalse(session.account_is_signed_in())
+        session.sign_in("member", "fixture-password")
+        self.assertTrue(session.account_is_signed_in())
+        self.server.expired = True
+        self.assertTrue(session.Session().signed_in)
+        self.assertFalse(session.account_is_signed_in())
 
     def test_invalid_credentials_do_not_replace_a_working_session(self):
         session.sign_in("member", "fixture-password")

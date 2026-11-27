@@ -8,12 +8,13 @@ from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, bu
 from bs4 import BeautifulSoup
 
 from . import store
-from .catalog import SIGN_IN, USER_AGENT, is_gpldl_url
+from .catalog import BASE, SIGN_IN, USER_AGENT, is_gpldl_url
 
 LOGIN_COOKIE_PREFIX = "wordpress_logged_in_"
 LOGIN_DOMAINS = {"gpldl.com", "www.gpldl.com"}
 SESSION_FILE = store.DATA / "session.cookies"
 LOGIN_RESPONSE_LIMIT = 2 * 1024 * 1024
+ACCOUNT_URL = f"{BASE}/my-gpldl-account/"
 
 
 class SignInRequired(Exception):
@@ -74,6 +75,24 @@ class Session:
             path.replace(SESSION_FILE)
         finally:
             path.unlink(missing_ok=True)
+
+
+def account_is_signed_in():
+    session = Session()
+    if not session.signed_in:
+        return False
+    try:
+        with session.open(ACCOUNT_URL) as response:
+            html = response.read(LOGIN_RESPONSE_LIMIT)
+    except HTTPError as exc:
+        with exc:
+            if exc.code == 401:
+                return False
+            raise
+    body = BeautifulSoup(html, "html.parser").body
+    if body is None:
+        raise ValueError("GPLDL returned an unexpected account page.")
+    return "logged-in" in body.get("class", [])
 
 
 def sign_in(username, password):
