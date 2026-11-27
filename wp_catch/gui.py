@@ -1,5 +1,6 @@
 import json
 import shutil
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ from PySide6.QtCore import QByteArray, QEvent, QProcess, QSettings, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
+    QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QGroupBox, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
     QPushButton, QSystemTrayIcon, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -142,12 +143,14 @@ class WatchlistTable(QTableWidget):
         self.verticalHeader().hide()
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for column, width in enumerate((350, 110, 105, 220, 125, 220)):
+        for column, width in enumerate((350, 110, 105, 220, 125, 80)):
             self.setColumnWidth(column, width)
         header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
         state = settings.value(settings_key)
         if isinstance(state, QByteArray):
             header.restoreState(state)
+        if not settings.contains(f"{settings_key}-indicator"):
+            self.setColumnWidth(5, 80)
         self.setSortingEnabled(True)
 
     def selected_key(self):
@@ -164,7 +167,11 @@ class WatchlistTable(QTableWidget):
         for index, row in enumerate(rows):
             for column, key in enumerate(self.FIELDS):
                 value = row.get(key, "")
-                item = VersionItem(value) if column in (1, 2) else QTableWidgetItem(value or "—")
+                if key == "download_folder":
+                    item = QTableWidgetItem("●" if value else "")
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                else:
+                    item = VersionItem(value) if column in (1, 2) else QTableWidgetItem(value or "—")
                 item.setToolTip(value)
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, store.listing_key(row))
@@ -179,6 +186,7 @@ class WatchlistTable(QTableWidget):
 
     def save_layout(self):
         self.settings.setValue(self.settings_key, self.horizontalHeader().saveState())
+        self.settings.setValue(f"{self.settings_key}-indicator", True)
 
 
 class Window(QWidget):
@@ -188,6 +196,7 @@ class Window(QWidget):
         self.resize(1200, 680)
         self.job = None
         self.snapshot = None
+        self.quitting = False
         self.settings = QSettings("WP Catch", "WP Catch")
         geometry = self.settings.value("window-geometry")
         if isinstance(geometry, QByteArray):
@@ -202,12 +211,13 @@ class Window(QWidget):
             table.customContextMenuRequested.connect(lambda point, table=table: self.listing_menu(table, point))
 
         layout = QVBoxLayout(self)
-        controls = QHBoxLayout()
+        self.list_controls = QWidget()
+        controls = QHBoxLayout(self.list_controls)
+        controls.setContentsMargins(0, 0, 0, 0)
         self.actions = []
         for label, callback in (
             ("Check now", lambda: self.launch("--check", "Checking GPLDL…")),
             ("Download pending", lambda: self.launch("--download", "Checking and downloading…")),
-            ("Sign in to GPLDL", self.sign_in),
             ("Add plugin or theme", self.add),
             ("Import list…", self.import_list),
             ("Edit selected", self.edit),
@@ -218,59 +228,37 @@ class Window(QWidget):
             controls.addWidget(button)
             self.actions.append(button)
         controls.addStretch()
-        layout.addLayout(controls)
+        layout.addWidget(self.list_controls)
         layout.addWidget(self.tabs)
 
-        folder_controls = QHBoxLayout()
+        self.list_folder_controls = QWidget()
+        folder_controls = QHBoxLayout(self.list_folder_controls)
+        folder_controls.setContentsMargins(0, 0, 0, 0)
         self.folder_label = QLabel()
         self.folder_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.tabs.currentChanged.connect(self.update_folder_label)
-        choose = QPushButton("Choose folder…")
-        choose.clicked.connect(self.choose_folder)
-        self.actions.append(choose)
         open_folder = QPushButton("Open folder")
         open_folder.clicked.connect(self.open_folder)
         folder_controls.addWidget(self.folder_label, 1)
-        folder_controls.addWidget(choose)
         folder_controls.addWidget(open_folder)
-        layout.addLayout(folder_controls)
+        layout.addWidget(self.list_folder_controls)
 
-        background = QHBoxLayout()
-        self.automatic = QCheckBox("Download automatically during scheduled checks", self)
-        self.automatic.toggled.connect(self.set_automatic)
-        self.actions.append(self.automatic)
-        background.addWidget(self.automatic)
-        background.addStretch()
-        self.timer_status = QLabel()
-        self.timer_status.setTextFormat(Qt.TextFormat.PlainText)
-        background.addWidget(self.timer_status)
         self.systemctl = shutil.which("systemctl") if sys.platform.startswith("linux") else None
         self.timer_query = QProcess(self)
         self.timer_query.finished.connect(self.timer_status_received)
         self.timer_query.errorOccurred.connect(self.timer_status_error)
         self.timer_poller = QTimer(self)
         self.timer_poller.timeout.connect(self.refresh_timer_status)
+        self.settings_tab = self.build_settings()
+        self.tabs.addTab(self.settings_tab, "Settings")
+        self.tabs.currentChanged.connect(self.update_tab_controls)
         if self.systemctl:
-            self.timer_status.setText("6-hour checks: checking…")
-            for label, arg in (("Enable 6-hour checks", "--enable-timer"), ("Disable checks", "--disable-timer")):
-                button = QPushButton(label)
-                button.clicked.connect(lambda checked=False, flag=arg: self.launch(flag, "Updating background checks…"))
-                self.actions.append(button)
-                background.addWidget(button)
             self.timer_poller.start(15_000)
             self.refresh_timer_status()
-        else:
-            background.removeWidget(self.automatic)
-            self.automatic.hide()
-            self.actions.remove(self.automatic)
-            self.timer_status.setText("6-hour checks: requires Linux with systemd")
-        layout.addLayout(background)
         self.summary = QLabel()
         self.message = QLabel()
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.summary)
         layout.addWidget(self.message)
-        self.refresh()
         self.poller = QTimer(self)
         self.poller.timeout.connect(self.refresh)
         self.poller.start(2500)
@@ -282,8 +270,73 @@ class Window(QWidget):
         self.tray_menu.addAction("Quit", self.quit_from_tray)
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self.tray_activated)
-        if QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray.show()
+        self.refresh()
+
+    def build_settings(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        downloads = QGroupBox("Downloads")
+        folders = QFormLayout(downloads)
+        self.folder_paths = {}
+        for theme, label in ((False, "Plugins folder"), (True, "Themes folder")):
+            row = QHBoxLayout()
+            path = QLabel()
+            path.setTextFormat(Qt.TextFormat.PlainText)
+            path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.folder_paths[theme] = path
+            row.addWidget(path, 1)
+            choose = QPushButton("Choose folder…")
+            choose.clicked.connect(lambda checked=False, theme=theme: self.choose_folder(theme))
+            self.actions.append(choose)
+            row.addWidget(choose)
+            folders.addRow(label, row)
+        sign_in = QPushButton("Sign in to GPLDL")
+        sign_in.clicked.connect(self.sign_in)
+        self.actions.append(sign_in)
+        folders.addRow("Account", sign_in)
+        layout.addWidget(downloads)
+
+        schedule = QGroupBox("Scheduled checks")
+        schedule_layout = QFormLayout(schedule)
+        self.timer_status = QLabel("Checking…" if self.systemctl else "Requires Linux with systemd")
+        self.timer_status.setTextFormat(Qt.TextFormat.PlainText)
+        schedule_layout.addRow("Status", self.timer_status)
+        self.interval = QComboBox(schedule)
+        for hours in store.SCHEDULE_INTERVALS:
+            self.interval.addItem("Every hour" if hours == 1 else f"Every {hours} hours", hours)
+        self.interval.currentIndexChanged.connect(
+            lambda index: self.save_option("schedule_hours", self.interval.itemData(index))
+        )
+        self.automatic = QCheckBox("Download new ZIPs after a scheduled check", schedule)
+        self.automatic.toggled.connect(lambda enabled: self.save_option("auto_download", enabled))
+        if self.systemctl:
+            schedule_layout.addRow("Interval", self.interval)
+            schedule_layout.addRow(self.automatic)
+            self.actions.extend((self.interval, self.automatic))
+            controls = QHBoxLayout()
+            for label, arg in (("Enable / apply schedule", "--enable-timer"), ("Disable schedule", "--disable-timer")):
+                button = QPushButton(label)
+                button.clicked.connect(lambda checked=False, flag=arg: self.launch(flag, "Updating scheduled checks…"))
+                self.actions.append(button)
+                controls.addWidget(button)
+            controls.addStretch()
+            schedule_layout.addRow(controls)
+        else:
+            self.interval.hide()
+            self.automatic.hide()
+        layout.addWidget(schedule)
+
+        tray = QGroupBox("System tray")
+        tray_layout = QVBoxLayout(tray)
+        self.minimize_option = QCheckBox("Minimize to tray")
+        self.minimize_option.toggled.connect(lambda enabled: self.save_option("minimize_to_tray", enabled))
+        self.close_option = QCheckBox("Close to tray")
+        self.close_option.toggled.connect(lambda enabled: self.save_option("close_to_tray", enabled))
+        tray_layout.addWidget(self.minimize_option)
+        tray_layout.addWidget(self.close_option)
+        layout.addWidget(tray)
+        layout.addStretch()
+        return tab
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -291,7 +344,8 @@ class Window(QWidget):
             QTimer.singleShot(0, self, self.minimize_to_tray)
 
     def minimize_to_tray(self):
-        if self.isMinimized() and self.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
+        if (self.minimize_option.isChecked() and self.isMinimized() and self.isVisible()
+                and QSystemTrayIcon.isSystemTrayAvailable()):
             self.tray.show()
             self.hide()
 
@@ -308,7 +362,12 @@ class Window(QWidget):
     def quit_from_tray(self):
         if self.job:
             self.restore_from_tray()
-        QTimer.singleShot(0, self, self.close)
+        QTimer.singleShot(0, self, self.exit_app)
+
+    def exit_app(self):
+        self.quitting = True
+        if not self.close():
+            self.quitting = False
 
     def refresh_timer_status(self):
         if self.systemctl and self.timer_query.state() == QProcess.ProcessState.NotRunning:
@@ -333,17 +392,19 @@ class Window(QWidget):
                 status = "Enabled" if active else "Enabled, timer stopped"
             else:
                 status = "Running for this session" if active else "Disabled"
-        self.timer_status.setText(f"6-hour checks: {status}")
+        self.timer_status.setText(status)
         self.timer_status.setToolTip(error if status == "Unavailable" else "")
 
     def timer_status_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
-            self.timer_status.setText("6-hour checks: Unavailable")
+            self.timer_status.setText("Unavailable")
             self.timer_status.setToolTip(self.timer_query.errorString())
 
     def refresh(self):
         try:
             state = store.load()
+            for row in state["plugins"]:
+                store.reconcile_download(state, row)
         except (ValueError, OSError) as exc:
             self.message.setText(f"Could not load watchlist · {exc}")
             return
@@ -355,10 +416,22 @@ class Window(QWidget):
             (themes if row["section"] == THEME_SECTION else plugins).append(row)
         self.plugins_table.populate(plugins)
         self.themes_table.populate(themes)
-        self.update_folder_label()
-        self.automatic.blockSignals(True)
-        self.automatic.setChecked(state["auto_download"])
-        self.automatic.blockSignals(False)
+        self.update_tab_controls()
+        for theme, label in self.folder_paths.items():
+            label.setText(str(store.download_root(state, theme=theme)))
+        for checkbox, checked in (
+            (self.automatic, state["auto_download"]),
+            (self.minimize_option, state.get("minimize_to_tray", True)),
+            (self.close_option, state.get("close_to_tray", False)),
+        ):
+            checkbox.blockSignals(True)
+            checkbox.setChecked(checked)
+            checkbox.blockSignals(False)
+        self.interval.blockSignals(True)
+        self.interval.setCurrentIndex(self.interval.findData(store.schedule_hours(state)))
+        self.interval.blockSignals(False)
+        tray_enabled = self.minimize_option.isChecked() or self.close_option.isChecked()
+        self.tray.setVisible(tray_enabled and QSystemTrayIcon.isSystemTrayAvailable())
         checked_at = state["last_check"]
         self.summary.setText(
             f"Last checked {datetime.fromisoformat(checked_at).astimezone():%d %b %Y, %H:%M}"
@@ -441,6 +514,8 @@ class Window(QWidget):
         menu = QMenu(self)
         check = menu.addAction("Check now")
         download = menu.addAction("Download latest ZIP")
+        show_zip = menu.addAction("Show ZIP in folder")
+        show_zip.setEnabled(store.downloaded_archive(self.snapshot, entry) is not None)
         edit = menu.addAction("Edit…")
         menu.addSeparator()
         remove = menu.addAction("Remove from watchlist…")
@@ -452,10 +527,37 @@ class Window(QWidget):
             self.launch("--check", f"Checking {entry['name']}…", arguments=("--listing", *key))
         elif action is download:
             self.launch("--download", f"Checking and downloading {entry['name']}…", arguments=("--listing", *key))
+        elif action is show_zip:
+            self.show_downloaded_zip(entry)
         elif action is edit:
             self.edit_listing(entry)
         elif action is remove:
             self.remove_listing(entry)
+
+    def show_downloaded_zip(self, entry):
+        path = store.downloaded_archive(self.snapshot, entry)
+        if path is None:
+            self.refresh()
+            self.message.setText("The ZIP is no longer on disk.")
+            return
+        if sys.platform == "win32":
+            started, _ = QProcess.startDetached("explorer.exe", [f"/select,{path}"])
+            if started:
+                return
+        elif sys.platform.startswith("linux") and shutil.which("gdbus"):
+            try:
+                result = subprocess.run([
+                    "gdbus", "call", "--session", "--timeout", "2",
+                    "--dest", "org.freedesktop.FileManager1",
+                    "--object-path", "/org/freedesktop/FileManager1",
+                    "--method", "org.freedesktop.FileManager1.ShowItems",
+                    f"['{path.absolute().as_uri()}']", "",
+                ], capture_output=True, timeout=3, check=False)
+                if result.returncode == 0:
+                    return
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
     def remove(self):
         entry = self.selected_listing()
@@ -563,16 +665,18 @@ class Window(QWidget):
     def on_themes_tab(self):
         return self.tabs.currentWidget() is self.themes_table
 
-    def update_folder_label(self):
-        if self.snapshot:
+    def update_tab_controls(self):
+        in_watchlist = self.tabs.currentWidget() is not self.settings_tab
+        self.list_controls.setVisible(in_watchlist)
+        self.list_folder_controls.setVisible(in_watchlist)
+        if in_watchlist and self.snapshot:
             theme = self.on_themes_tab()
             root = store.download_root(self.snapshot, theme=theme)
             self.folder_label.setText(f"{'Themes' if theme else 'Plugins'} folder · {root}")
 
-    def choose_folder(self):
+    def choose_folder(self, theme):
         if self.snapshot is None:
             return
-        theme = self.on_themes_tab()
         root = store.download_root(self.snapshot, theme=theme)
         label = "themes" if theme else "plugins"
         folder = QFileDialog.getExistingDirectory(self, f"Choose {label} download folder", str(root))
@@ -600,8 +704,8 @@ class Window(QWidget):
             except OSError as exc:
                 self.message.setText(str(exc))
 
-    def set_automatic(self, enabled):
-        self.apply(lambda state: state.update(auto_download=enabled))
+    def save_option(self, key, value):
+        self.apply(lambda state: state.update({key: value}))
 
     def sign_in(self):
         dialog = QDialog(self)
@@ -671,6 +775,12 @@ class Window(QWidget):
             callback(output)
 
     def closeEvent(self, event):
+        if (not self.quitting and self.close_option.isChecked()
+                and QSystemTrayIcon.isSystemTrayAvailable()):
+            self.tray.show()
+            self.hide()
+            event.ignore()
+            return
         if self.job:
             QMessageBox.information(self, "WP Catch", "Finish the current action before closing WP Catch.")
             event.ignore()

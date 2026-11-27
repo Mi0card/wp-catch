@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from packaging.version import Version
+
 from .catalog import THEME_SECTION
 
 if os.name == "nt":
@@ -19,6 +21,12 @@ else:
 
 STATE = CONFIG / "watchlist.json"
 PLUGIN_SECTION = "WordPress plugins"
+SCHEDULE_INTERVALS = (1, 2, 3, 4, 6, 8, 12, 24)
+
+
+def schedule_hours(state):
+    hours = state.get("schedule_hours", 6)
+    return hours if hours in SCHEDULE_INTERVALS else 6
 
 
 def subfolder_name(value):
@@ -71,6 +79,29 @@ def archive_group(root, row, *, previous=False):
 
 def archive_name(slug, version):
     return f"{slug}-{version}.zip"
+
+
+def downloaded_archive(state, row):
+    if not row["downloaded"] or not row["slug"]:
+        return None
+    version = Version(row["downloaded"])
+    slug = row["slug"]
+    group = archive_group(listing_root(state, row, previous=True), row, previous=True)
+    flat = group / archive_name(slug, version)
+    if flat.is_file():
+        return flat
+    if row.get("downloaded_layout") != "flat":
+        legacy = group / slug / f"{version}.zip"
+        if legacy.is_file():
+            return legacy
+    return None
+
+
+def reconcile_download(state, row):
+    if row["downloaded"] and downloaded_archive(state, row) is None:
+        row["downloaded"] = ""
+        if row["status"] in {"Downloaded", "Local version is newer"}:
+            row["status"] = "Download pending" if row["latest"] else "Waiting for check"
 
 
 def load():

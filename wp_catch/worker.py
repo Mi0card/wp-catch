@@ -40,8 +40,10 @@ def check(download_requested=False, scheduled=False, listing_key=None):
             except Exception as exc:
                 errors[section] = str(exc)
 
+        force_download = download_requested and listing_key is not None
         pending = []
         for row in rows:
+            store.reconcile_download(state, row)
             section = row["section"]
             if section in errors:
                 row["status"] = f"Check failed · {errors[section]}"
@@ -54,16 +56,7 @@ def check(download_requested=False, scheduled=False, listing_key=None):
             row["latest"] = listing.version
             latest = Version(row["latest"])
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
-            if downloaded is not None:
-                previous_root = store.listing_root(state, row, previous=True)
-                group = store.archive_group(previous_root, row, previous=True)
-                slug = row["slug"]
-                archive = group / store.archive_name(slug, downloaded)
-                legacy_archive = group / slug / f"{downloaded}.zip"
-                if not (archive.is_file() or legacy_archive.is_file()):
-                    row["downloaded"] = ""
-                    downloaded = None
-            if downloaded is None or latest > downloaded:
+            if downloaded is None or latest > downloaded or (force_download and latest == downloaded):
                 row["status"] = "Download pending"
                 pending.append((row, listing.download_url))
             else:
@@ -74,11 +67,11 @@ def check(download_requested=False, scheduled=False, listing_key=None):
         store.save(state)
         saved = 0
         if pending and session:
-            saved = download_pending(session, state, pending, scheduled)
+            saved = download_pending(session, state, pending, scheduled, force=force_download)
         return len(pending), saved, len(errors)
 
 
-def download_pending(session, state, pending, scheduled):
+def download_pending(session, state, pending, scheduled, *, force=False):
     saved = 0
     for row, url in pending:
         try:
@@ -91,7 +84,7 @@ def download_pending(session, state, pending, scheduled):
                 for previous in (False, True)
                 if not previous or other["downloaded"]
             }
-            slug = download(session, row, folder, url, occupied)
+            slug = download(session, row, folder, url, occupied, force=force)
         except SignInRequired as exc:
             row["status"] = str(exc)
         except Exception as exc:
@@ -101,6 +94,7 @@ def download_pending(session, state, pending, scheduled):
             row["downloaded_root"] = str(folder)
             row["downloaded_subfolder"] = row.get("subfolder", "")
             row["downloaded"] = row["latest"]
+            row["downloaded_layout"] = "flat"
             row["status"] = "Downloaded"
             saved += 1
             if scheduled:

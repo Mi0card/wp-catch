@@ -215,6 +215,24 @@ class HTTPDownloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.plugin(NAME, download_folder="relative/path")
 
+    def test_deleted_download_is_pending_and_can_be_fetched_again(self):
+        session.sign_in("member", "fixture-password")
+        key = (SECTION, NAME)
+        self.assertEqual(worker.check(download_requested=True, listing_key=key), (1, 1, 0))
+        state = store.load()
+        row = state["plugins"][0]
+        path = store.downloaded_archive(state, row)
+        self.assertEqual(path, self.folder / "fixture-1.2.7.1.zip")
+        path.unlink()
+        store.reconcile_download(state, row)
+        self.assertEqual(row["downloaded"], "")
+        self.assertEqual(row["status"], "Download pending")
+        self.assertEqual(worker.check(listing_key=key), (1, 0, 0))
+        self.assertEqual(store.load()["plugins"][0]["downloaded"], "")
+        self.assertEqual(worker.check(download_requested=True, listing_key=key), (1, 1, 0))
+        self.assertEqual(worker.check(download_requested=True, listing_key=key), (1, 1, 0))
+        self.assertEqual(self.server.downloads, 3)
+
     def test_expired_session_and_mismatched_zip_leave_download_pending(self):
         session.sign_in("member", "fixture-password")
         self.server.expired = True

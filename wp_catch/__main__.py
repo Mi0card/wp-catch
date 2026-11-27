@@ -24,14 +24,17 @@ def configure_timer(enable):
             f"[Service]\nType=oneshot\nExecStart={executable} -m wp_catch --scheduled\n",
             encoding="utf-8",
         )
+        interval = store.schedule_hours(store.load())
+        calendar = "daily" if interval == 24 else f"*-*-* 00/{interval}:00:00"
         (units / "wp-catch.timer").write_text(
-            "[Unit]\nDescription=Check GPLDL every six hours\n\n"
-            "[Timer]\nOnCalendar=*-*-* 00/6:00:00\nPersistent=true\n\n"
+            "[Unit]\nDescription=Check GPLDL on a schedule\n\n"
+            f"[Timer]\nOnCalendar={calendar}\nPersistent=true\n\n"
             "[Install]\nWantedBy=timers.target\n",
             encoding="utf-8",
         )
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
-        command = ["systemctl", "--user", "enable", "--now", "wp-catch.timer"]
+        subprocess.run(["systemctl", "--user", "enable", "wp-catch.timer"], check=True, timeout=15)
+        command = ["systemctl", "--user", "restart", "wp-catch.timer"]
     subprocess.run(command, check=True, timeout=15)
 
 
@@ -44,7 +47,7 @@ def main():
     actions.add_argument("--sign-in", action="store_true", help="Sign in to GPLDL and save the session")
     actions.add_argument("--match-import", action="store_true", help=argparse.SUPPRESS)
     actions.add_argument("--catalog", choices=CATALOGS, help=argparse.SUPPRESS)
-    actions.add_argument("--enable-timer", action="store_true", help="Enable checks every six hours")
+    actions.add_argument("--enable-timer", action="store_true", help="Enable or update scheduled checks")
     actions.add_argument("--disable-timer", action="store_true", help="Disable background checks")
     parser.add_argument("--listing", nargs=2, metavar=("CATALOG", "NAME"), help=argparse.SUPPRESS)
     args = parser.parse_args()
