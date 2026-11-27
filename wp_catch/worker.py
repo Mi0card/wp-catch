@@ -7,7 +7,8 @@ from packaging.version import Version
 
 from . import store
 from .catalog import fetch_catalog
-from .download import SignInRequired, browser, download
+from .download import download
+from .session import Session, SignInRequired
 
 
 def notify(title, message):
@@ -22,14 +23,16 @@ def check(download_requested=False, scheduled=False):
     with store.lock():
         state = store.load()
         folder = Path(state["folder"]).expanduser()
+        wants_download = download_requested or (scheduled and state["auto_download"])
+        session = Session() if wants_download else None
         sections = {}
         errors = {}
         for section in dict.fromkeys(row["section"] for row in state["plugins"]):
             try:
-                listings = fetch_catalog(section)
+                listings = fetch_catalog(section, session=session)
                 entries = {}
                 for item in listings:
-                    entries.setdefault(item.name, set()).add(item.version)
+                    entries.setdefault(item.name, set()).add(item)
                 sections[section] = entries
             except Exception as exc:
                 errors[section] = str(exc)
@@ -44,7 +47,8 @@ def check(download_requested=False, scheduled=False):
             if len(versions) != 1:
                 row["status"] = "Listing not found" if not versions else "Multiple versions listed"
                 continue
-            row["latest"] = versions.pop()
+            listing = versions.pop()
+            row["latest"] = listing.version
             latest = Version(row["latest"])
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
             if downloaded is not None and not (folder / row["slug"] / f"{downloaded}.zip").is_file():
@@ -52,39 +56,32 @@ def check(download_requested=False, scheduled=False):
                 downloaded = None
             if downloaded is None or latest > downloaded:
                 row["status"] = "Download pending"
-                pending.append(row)
+                pending.append((row, listing.download_url))
             else:
                 row["status"] = "Downloaded" if latest == downloaded else "Local version is newer"
 
         state["last_check"] = datetime.now().astimezone().isoformat(timespec="seconds")
         store.save(state)
-        if pending and (download_requested or (scheduled and state["auto_download"])):
-            download_pending(state, pending, folder, scheduled)
-        return len(pending), len(errors)
+        saved = 0
+        if pending and session:
+            saved = download_pending(session, state, pending, folder, scheduled)
+        return len(pending), saved, len(errors)
 
 
-def download_pending(state, pending, folder, scheduled):
-    try:
-        with browser(headless=True) as context:
-            for index, row in enumerate(pending):
-                try:
-                    download(context, row, folder)
-                except SignInRequired as exc:
-                    for remaining in pending[index:]:
-                        remaining["status"] = str(exc)
-                    store.save(state)
-                    break
-                except Exception as exc:
-                    row["status"] = f"Download failed · {str(exc).splitlines()[0]}"
-                    store.save(state)
-                    continue
-                row["downloaded"] = row["latest"]
-                row["status"] = "Downloaded"
-                store.save(state)
-                if scheduled:
-                    notify("Plugin ZIP downloaded", f"{row['slug']} {row['latest']}")
-    except Exception as exc:
-        for row in pending:
-            if row["status"] == "Download pending":
-                row["status"] = f"Could not use Chromium · {str(exc).splitlines()[0]}"
+def download_pending(session, state, pending, folder, scheduled):
+    saved = 0
+    for row, url in pending:
+        try:
+            download(session, row, folder, url)
+        except SignInRequired as exc:
+            row["status"] = str(exc)
+        except Exception as exc:
+            row["status"] = f"Download failed · {exc}"
+        else:
+            row["downloaded"] = row["latest"]
+            row["status"] = "Downloaded"
+            saved += 1
+            if scheduled:
+                notify("Plugin ZIP downloaded", f"{row['slug']} {row['latest']}")
         store.save(state)
+    return saved

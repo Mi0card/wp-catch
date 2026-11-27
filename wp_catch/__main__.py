@@ -3,6 +3,7 @@ import json
 import shutil
 import subprocess
 import sys
+from getpass import getpass
 
 from . import store
 from .catalog import CATALOGS, fetch_catalog
@@ -40,7 +41,7 @@ def main():
     actions.add_argument("--check", action="store_true", help="Check watched versions")
     actions.add_argument("--download", action="store_true", help="Check and download pending ZIPs")
     actions.add_argument("--scheduled", action="store_true", help="Run one background check")
-    actions.add_argument("--sign-in", action="store_true", help="Open the dedicated GPLDL browser profile")
+    actions.add_argument("--sign-in", action="store_true", help="Sign in to GPLDL and save the session")
     actions.add_argument("--catalog", choices=CATALOGS, help=argparse.SUPPRESS)
     actions.add_argument("--enable-timer", action="store_true", help="Enable checks every six hours")
     actions.add_argument("--disable-timer", action="store_true", help="Disable background checks")
@@ -51,15 +52,21 @@ def main():
         elif args.catalog:
             print(json.dumps(sorted({item.name for item in fetch_catalog(args.catalog)})))
         elif args.sign_in:
-            from .download import sign_in
+            from .session import sign_in
 
+            if sys.stdin.isatty():
+                username = input("GPLDL username or email: ")
+                password = getpass("GPLDL password: ")
+            else:
+                username, password = json.load(sys.stdin)
             with store.lock():
-                sign_in()
+                sign_in(username, password)
+            print("Signed in to GPLDL. You can now download pending ZIPs.")
         elif args.check or args.download or args.scheduled:
             from .worker import check
 
-            pending, errors = check(args.download, args.scheduled)
-            print(f"Checked the watchlist. {pending} item(s) needed a download. {errors} catalog error(s).")
+            pending, saved, errors = check(args.download, args.scheduled)
+            print(f"Checked the watchlist. {saved} downloaded, {pending - saved} pending, {errors} catalog error(s).")
             return int(bool(errors))
         else:
             from .gui import run

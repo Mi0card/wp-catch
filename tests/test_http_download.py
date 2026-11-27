@@ -1,0 +1,158 @@
+import io
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs
+from zipfile import ZipFile
+
+from wp_catch import catalog, session, store, worker
+
+NAME = "Fixture Plugin"
+SECTION = "WordPress plugins"
+
+
+class GPLDLFixture(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def reply(self, status, body=b"", headers=()):
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/sign-in/":
+            self.reply(200, b"""
+                <form method="post" action="/wp-login.php">
+                  <input name="log"><input type="password" name="pwd">
+                  <input type="hidden" name="redirect_to" value="/account/">
+                  <input type="checkbox" name="rememberme" value="forever">
+                </form>
+            """, [("Set-Cookie", "fixture_test=1; Path=/")])
+        elif self.path == "/account/":
+            self.reply(200)
+        elif self.path == "/catalog/":
+            authenticated = "wordpress_logged_in_fixture=member" in self.headers.get("Cookie", "")
+            path = "/protected-download/" if authenticated else "/memberships/"
+            version = self.server.version
+            self.reply(200, f"""
+                <div class="gpldlitem" data-sortname="{NAME}">
+                  <div class="inf">
+                    <span itemprop="productID" content="old">{version}</span>
+                    <a href="{path}">Download</a>
+                  </div>
+                </div>
+            """.encode())
+        elif self.path == "/protected-download/":
+            self.server.downloads += 1
+            if self.server.expired:
+                self.reply(302, headers=[("Location", "/sign-in/")])
+            else:
+                self.reply(302, headers=[("Location", "/asset/")])
+        elif self.path == "/asset/":
+            data = io.BytesIO()
+            version = self.server.archive_version or self.server.version
+            with ZipFile(data, "w") as archive:
+                archive.writestr("fixture/main.php", f"<?php\n/*\nPlugin Name: Fixture\nVersion: {version}\n*/")
+            self.reply(200, data.getvalue(), [("Content-Type", "application/zip")])
+        else:
+            self.reply(404)
+
+    def do_POST(self):
+        form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        if self.path != "/wp-login.php" or form != {
+            "log": ["member"],
+            "pwd": ["fixture-password"],
+            "rememberme": ["forever"],
+            "redirect_to": ["/account/"],
+        } or "fixture_test=1" not in self.headers.get("Cookie", ""):
+            self.reply(403)
+            return
+        self.reply(302, headers=[
+            ("Set-Cookie", "wordpress_logged_in_fixture=member; Path=/"),
+            ("Location", "/account/"),
+        ])
+
+
+class HTTPDownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), GPLDLFixture)
+        self.server.version = "1.2.7.1"
+        self.server.archive_version = None
+        self.server.expired = False
+        self.server.downloads = 0
+        runner = threading.Thread(target=self.server.serve_forever, daemon=True)
+        runner.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(runner.join)
+        self.addCleanup(self.server.shutdown)
+        base = f"http://127.0.0.1:{self.server.server_port}"
+
+        def local(url):
+            return url.startswith(base + "/")
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.folder = root / "packages"
+        self.session_file = root / "data" / "session.cookies"
+        for target, value in (
+            ("wp_catch.catalog.CATALOGS", {SECTION: base + "/catalog/"}),
+            ("wp_catch.catalog.is_gpldl_url", local),
+            ("wp_catch.session.is_gpldl_url", local),
+            ("wp_catch.session.is_https_url", local),
+            ("wp_catch.session.SIGN_IN", base + "/sign-in/"),
+            ("wp_catch.session.LOGIN_DOMAINS", {"127.0.0.1"}),
+            ("wp_catch.session.SESSION_FILE", self.session_file),
+            ("wp_catch.store.CONFIG", root),
+            ("wp_catch.store.STATE", root / "watchlist.json"),
+        ):
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        store.save({
+            "plugins": [store.plugin(NAME, "fixture")],
+            "auto_download": True,
+            "folder": str(self.folder),
+            "last_check": "",
+        })
+
+    def test_persisted_session_downloads_once_and_retains_previous_zip(self):
+        session.sign_in("member", "fixture-password")
+        self.assertEqual(self.session_file.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("fixture-password", self.session_file.read_text())
+        with patch.object(worker, "notify"):
+            self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
+            self.assertEqual(worker.check(scheduled=True), (0, 0, 0))
+            self.server.version = "1.10"
+            self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
+        self.assertEqual(self.server.downloads, 2)
+        self.assertEqual(sorted(path.name for path in (self.folder / "fixture").glob("*.zip")),
+                         ["1.10.zip", "1.2.7.1.zip"])
+
+    def test_expired_session_and_mismatched_zip_leave_download_pending(self):
+        session.sign_in("member", "fixture-password")
+        self.server.expired = True
+        self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
+        self.assertIn("Sign in", store.load()["plugins"][0]["status"])
+        self.server.expired = False
+        self.server.archive_version = "0.1"
+        self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
+        self.assertIn("Download failed", store.load()["plugins"][0]["status"])
+        self.assertFalse(list(self.folder.rglob("*.zip")))
+
+    def test_invalid_credentials_do_not_replace_a_working_session(self):
+        session.sign_in("member", "fixture-password")
+        prior = self.session_file.read_bytes()
+        with self.assertRaises(session.SignInRequired):
+            session.sign_in("member", "wrong")
+        self.assertEqual(self.session_file.read_bytes(), prior)
+
+
+if __name__ == "__main__":
+    unittest.main()

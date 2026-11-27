@@ -118,7 +118,7 @@ class Window(QWidget):
         for label, callback in (
             ("Check now", lambda: self.launch("--check", "Checking GPLDL…")),
             ("Download pending", lambda: self.launch("--download", "Checking and downloading…")),
-            ("Sign in to GPLDL", lambda: self.launch("--sign-in", "Sign in, then close the dedicated Chromium window.")),
+            ("Sign in to GPLDL", self.sign_in),
             ("Add plugin", self.add),
             ("Remove selected", self.remove),
         ):
@@ -255,15 +255,51 @@ class Window(QWidget):
     def set_automatic(self, enabled):
         self.apply(lambda state: state.update(auto_download=enabled))
 
-    def launch(self, arg, label):
+    def sign_in(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Sign in to GPLDL")
+        layout = QFormLayout(dialog)
+        username = QLineEdit(dialog)
+        password = QLineEdit(dialog)
+        password.setEchoMode(QLineEdit.EchoMode.Password)
+        layout.addRow("Username or email", username)
+        layout.addRow("Password", password)
+        layout.addRow(QLabel("WP Catch saves the GPLDL session on this computer."))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        submit = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        submit.setEnabled(False)
+
+        def update_submit():
+            submit.setEnabled(bool(username.text().strip() and password.text()))
+
+        username.textChanged.connect(update_submit)
+        password.textChanged.connect(update_submit)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addRow(buttons)
+        if dialog.exec():
+            payload = json.dumps([username.text(), password.text()]).encode("utf-8")
+            password.clear()
+            self.launch("--sign-in", "Signing in to GPLDL…", payload)
+        dialog.deleteLater()
+
+    def launch(self, arg, label, payload=None):
         if self.job:
             return
         self.message.setText(label)
-        self.job = process(self, arg)
-        self.job.finished.connect(self.finished)
+        job = self.job = process(self, arg)
+        job.finished.connect(self.finished)
+        if payload is not None:
+            def send_credentials():
+                nonlocal payload
+                job.write(payload)
+                job.closeWriteChannel()
+                payload = None
+
+            job.started.connect(send_credentials)
         for action in self.actions:
             action.setEnabled(False)
-        self.job.start()
+        job.start()
 
     def finished(self, code):
         job, self.job = self.job, None

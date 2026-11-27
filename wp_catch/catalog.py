@@ -12,12 +12,21 @@ CATALOGS = {
     "WooCommerce extensions": f"{BASE}/repository/download-premium-woocommerce-extensions/",
 }
 LIMIT = 16 * 1024 * 1024
+USER_AGENT = "WP Catch/0.2 (desktop plugin watcher)"
 
 
 @dataclass(frozen=True)
 class Listing:
     name: str
     version: str
+    download_url: str
+
+
+def is_gpldl_url(url):
+    parsed = urlsplit(url)
+    return parsed.scheme == "https" and parsed.netloc.lower() in {
+        "gpldl.com", "www.gpldl.com", "gpldl.com:443", "www.gpldl.com:443",
+    }
 
 
 def parse_catalog(html: bytes, url: str) -> list[Listing]:
@@ -33,20 +42,24 @@ def parse_catalog(html: bytes, url: str) -> list[Listing]:
             Version(raw_version)
         except InvalidVersion:
             continue
-        destination = urlsplit(urljoin(url, link["href"]))
-        if destination.scheme != "https" or destination.hostname not in {"gpldl.com", "www.gpldl.com"}:
+        destination = urljoin(url, link["href"])
+        if not is_gpldl_url(destination):
             continue
-        listings.append(Listing(item["data-sortname"].strip(), raw_version))
+        listings.append(Listing(item["data-sortname"].strip(), raw_version, destination))
     if not listings:
         raise ValueError("No versioned GPLDL listings found. The catalog may have changed.")
     return listings
 
 
-def fetch_catalog(section: str) -> list[Listing]:
+def fetch_catalog(section: str, session=None) -> list[Listing]:
     url = CATALOGS[section]
-    request = Request(url, headers={"User-Agent": "WP Catch/0.1 (desktop plugin watcher)"})
-    with urlopen(request, timeout=30) as response:
+    request = Request(url, headers={"User-Agent": USER_AGENT})
+    connection = session.open(url) if session else urlopen(request, timeout=30)
+    with connection as response:
         html = response.read(LIMIT + 1)
+        effective_url = response.geturl()
+    if not is_gpldl_url(effective_url):
+        raise ValueError("GPLDL redirected the catalog to an unexpected site.")
     if len(html) > LIMIT:
         raise ValueError("The GPLDL catalog exceeded the size limit.")
-    return parse_catalog(html, url)
+    return parse_catalog(html, effective_url)

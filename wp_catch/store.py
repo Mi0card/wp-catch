@@ -49,5 +49,5 @@ def lock():
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise RuntimeError("WP Catch is busy. Close the sign-in window or wait for the check to finish.") from exc
+            raise RuntimeError("WP Catch is busy. Wait for the current operation to finish.") from exc
         yield
