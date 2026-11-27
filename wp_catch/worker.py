@@ -51,7 +51,7 @@ def check(download_requested=False, scheduled=False):
             row["latest"] = listing.version
             latest = Version(row["latest"])
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
-            if downloaded is not None and not (folder / row["slug"] / f"{downloaded}.zip").is_file():
+            if downloaded is not None and not (store.archive_folder(folder, row, previous=True) / f"{downloaded}.zip").is_file():
                 row["downloaded"] = ""
                 downloaded = None
             if downloaded is None or latest > downloaded:
@@ -72,12 +72,21 @@ def download_pending(session, state, pending, folder, scheduled):
     saved = 0
     for row, url in pending:
         try:
-            download(session, row, folder, url)
+            occupied = {
+                store.archive_folder(folder, other, previous=previous)
+                for other in state["plugins"]
+                if other is not row and other["slug"]
+                for previous in (False, True)
+                if not previous or other["downloaded"]
+            }
+            slug = download(session, row, folder, url, occupied)
         except SignInRequired as exc:
             row["status"] = str(exc)
         except Exception as exc:
             row["status"] = f"Download failed · {exc}"
         else:
+            row["slug"] = slug
+            row["downloaded_subfolder"] = row.get("subfolder", "")
             row["downloaded"] = row["latest"]
             row["status"] = "Downloaded"
             saved += 1

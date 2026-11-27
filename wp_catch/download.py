@@ -9,18 +9,20 @@ from packaging.version import InvalidVersion, Version
 
 from .catalog import THEME_SECTION
 from .session import SignInRequired
+from .store import archive_folder, subfolder_name
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]*")
 HEADER = r"(?im)^[ \t/*#@]*{}:[ \t]*([^\r\n]+)"
 
 
-def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False):
+def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False) -> str:
     name_field = "Theme Name" if theme else "Plugin Name"
+    folders = set()
     try:
         with ZipFile(path) as archive:
             for entry in archive.infolist():
                 parts = PurePosixPath(entry.filename).parts
-                if len(parts) != 2 or parts[0] != slug:
+                if len(parts) != 2 or not SLUG.fullmatch(parts[0]) or (slug and parts[0] != slug):
                     continue
                 if theme and parts[1] != "style.css":
                     continue
@@ -35,12 +37,17 @@ def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False):
                     try:
                         actual = re.sub(r"[ \t]*(?:\*/|\?>).*", "", match[1]).strip()
                         if Version(actual) == Version(version):
-                            return
+                            folders.add(parts[0])
                     except InvalidVersion:
                         continue
     except BadZipFile as exc:
         raise ValueError("The response was not a valid ZIP.") from exc
-    raise ValueError(f"No {name_field} header for {slug} declaring version {version} was found in the ZIP.")
+    if len(folders) == 1:
+        return folders.pop()
+    if folders:
+        raise ValueError("The ZIP contains multiple matching WordPress folders.")
+    location = f" for {slug}" if slug else ""
+    raise ValueError(f"No {name_field} header{location} declaring version {version} was found in the ZIP.")
 
 
 MAX_ZIP_BYTES = 512 * 1024 * 1024
@@ -72,26 +79,32 @@ def save_response(session, url, path):
             raise ValueError(f"GPLDL download failed (HTTP {exc.code}). Check the listing on GPLDL.") from None
 
 
-def download(session, product, folder, url):
+def download(session, product, folder, url, occupied):
     slug, version = product["slug"], str(Version(product["latest"]))
     theme = product["section"] == THEME_SECTION
-    if not SLUG.fullmatch(slug):
+    if slug and not SLUG.fullmatch(slug):
         raise ValueError("Invalid WordPress folder name.")
-    directory = folder / slug
+    directory = archive_folder(folder, product)
+    if slug and directory in occupied:
+        raise ValueError("Another watchlist entry uses this ZIP folder. Choose a different subfolder.")
     target = directory / f"{version}.zip"
-    if target.is_file():
+    if slug and target.is_file():
         try:
-            verify_archive(target, slug, version, theme=theme)
+            return verify_archive(target, slug, version, theme=theme)
         except ValueError:
             pass
-        else:
-            return
     if not session.signed_in:
         raise SignInRequired("Sign in to GPLDL to download updates.")
 
-    directory.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".wp-catch-", dir=directory) as temp:
+    group = folder / subfolder_name(product.get("subfolder", ""))
+    group.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".wp-catch-", dir=group) as temp:
         archive = Path(temp) / "download.zip"
         save_response(session, url, archive)
-        verify_archive(archive, slug, version, theme=theme)
-        archive.replace(target)
+        detected = verify_archive(archive, slug, version, theme=theme)
+        directory = group / detected
+        if directory in occupied:
+            raise ValueError("Another watchlist entry uses this ZIP folder. Choose a different subfolder.")
+        directory.mkdir(exist_ok=True)
+        archive.replace(directory / f"{version}.zip")
+        return detected

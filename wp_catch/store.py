@@ -11,8 +11,29 @@ STATE = CONFIG / "watchlist.json"
 PLUGIN_SECTION = "WordPress plugins"
 
 
-def plugin(name, slug, section=PLUGIN_SECTION):
-    return {"name": name, "slug": slug, "section": section, "latest": "", "downloaded": "", "status": "Waiting for check"}
+def subfolder_name(value):
+    name = value.strip()
+    if name in {".", ".."} or any(char in "/\\|" or ord(char) < 32 for char in name):
+        raise ValueError("Use a single subfolder name.")
+    return name
+
+
+def plugin(name, slug="", section=PLUGIN_SECTION, subfolder=""):
+    return {
+        "name": name, "slug": slug, "section": section, "subfolder": subfolder_name(subfolder),
+        "latest": "", "downloaded": "", "status": "Waiting for check",
+    }
+
+
+def listing_key(row):
+    return row["section"], row["name"]
+
+
+def archive_folder(root, row, *, previous=False):
+    group = row.get("subfolder", "")
+    if previous:
+        group = row.get("downloaded_subfolder", group)
+    return root / subfolder_name(group) / row["slug"]
 
 
 def load():

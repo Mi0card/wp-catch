@@ -42,6 +42,7 @@ class GPLDLFixture(BaseHTTPRequestHandler):
             version = self.server.version
             self.reply(200, f"""
                 <div class="gpldlitem" data-sortname="{NAME}">
+                  <span class="toggle" itemprop="name" content="Fixture"></span>
                   <div class="inf">
                     <span itemprop="productID" content="old">{version}</span>
                     <a href="{path}">Download</a>
@@ -139,10 +140,34 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in (self.folder / "fixture").glob("*.zip")),
                          ["1.10.zip", "1.2.7.1.zip"])
 
+    def test_bulk_matching_and_automatic_folder_with_download_group(self):
+        with patch.object(catalog, "CATALOGS", {SECTION: catalog.CATALOGS[SECTION]}):
+            result = catalog.match_import("Fixture | Crocoblock\nMissing\nFixture | ../bad\n")
+        self.assertEqual(result["matches"], [{"name": NAME, "section": SECTION, "subfolder": "Crocoblock"}])
+        self.assertEqual(len(result["skipped"]), 2)
+        state = store.load()
+        state["plugins"] = [store.plugin(NAME, section=SECTION, subfolder="Crocoblock")]
+        store.save(state)
+        session.sign_in("member", "fixture-password")
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        row = store.load()["plugins"][0]
+        self.assertEqual(row["slug"], "fixture")
+        old = self.folder / "Crocoblock" / "fixture" / "1.2.7.1.zip"
+        self.assertTrue(old.is_file())
+        state = store.load()
+        state["plugins"][0]["subfolder"] = "New group"
+        store.save(state)
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 0))
+        self.server.version = "1.2.8"
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        self.assertTrue((self.folder / "New group" / "fixture" / "1.2.8.zip").is_file())
+        self.assertTrue(old.is_file())
+
     def test_theme_download_checks_the_version_in_style_css(self):
         session.sign_in("member", "fixture-password")
         state = store.load()
         state["plugins"][0]["section"] = catalog.THEME_SECTION
+        state["plugins"][0]["slug"] = ""
         store.save(state)
         self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
         self.assertIn("Theme Name", store.load()["plugins"][0]["status"])

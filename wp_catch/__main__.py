@@ -6,7 +6,7 @@ import sys
 from getpass import getpass
 
 from . import store
-from .catalog import CATALOGS, fetch_catalog
+from .catalog import CATALOGS, fetch_catalog, match_import
 
 
 def configure_timer(enable):
@@ -42,6 +42,7 @@ def main():
     actions.add_argument("--download", action="store_true", help="Check and download pending ZIPs")
     actions.add_argument("--scheduled", action="store_true", help="Run one background check")
     actions.add_argument("--sign-in", action="store_true", help="Sign in to GPLDL and save the session")
+    actions.add_argument("--match-import", action="store_true", help=argparse.SUPPRESS)
     actions.add_argument("--catalog", choices=CATALOGS, help=argparse.SUPPRESS)
     actions.add_argument("--enable-timer", action="store_true", help="Enable checks every six hours")
     actions.add_argument("--disable-timer", action="store_true", help="Disable background checks")
@@ -49,6 +50,8 @@ def main():
     try:
         if args.enable_timer or args.disable_timer:
             configure_timer(args.enable_timer)
+        elif args.match_import:
+            print(json.dumps(match_import(sys.stdin.read())))
         elif args.catalog:
             print(json.dumps(sorted({item.name for item in fetch_catalog(args.catalog)})))
         elif args.sign_in:

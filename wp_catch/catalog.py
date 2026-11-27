@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
@@ -14,7 +15,7 @@ CATALOGS = {
     "WooCommerce extensions": f"{BASE}/repository/download-premium-woocommerce-extensions/",
 }
 LIMIT = 16 * 1024 * 1024
-USER_AGENT = "WP Catch/0.3 (desktop plugin watcher)"
+USER_AGENT = "WP Catch/0.4 (desktop plugin watcher)"
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class Listing:
     name: str
     version: str
     download_url: str
+    short_name: str = ""
 
 
 def is_gpldl_url(url):
@@ -47,7 +49,9 @@ def parse_catalog(html: bytes, url: str) -> list[Listing]:
         destination = urljoin(url, link["href"])
         if not is_gpldl_url(destination):
             continue
-        listings.append(Listing(item["data-sortname"].strip(), raw_version, destination))
+        label = item.select_one('.toggle[itemprop="name"]')
+        short_name = label.get("content", "") if label else ""
+        listings.append(Listing(item["data-sortname"].strip(), raw_version, destination, short_name))
     if not listings:
         raise ValueError("No versioned GPLDL listings found. The catalog may have changed.")
     return listings
@@ -65,3 +69,48 @@ def fetch_catalog(section: str, session=None) -> list[Listing]:
     if len(html) > LIMIT:
         raise ValueError("The GPLDL catalog exceeded the size limit.")
     return parse_catalog(html, effective_url)
+
+def normalized_name(name):
+    return re.sub(r"[\W_]+", "", name.casefold())
+
+
+def match_import(lines):
+    from .store import subfolder_name
+
+    full_names, short_names, errors = {}, {}, []
+    for section in CATALOGS:
+        try:
+            listings = fetch_catalog(section)
+        except (OSError, ValueError) as exc:
+            errors.append(f"{section}: {exc}")
+            continue
+        for item in listings:
+            choice = (section, item.name)
+            full_names.setdefault(normalized_name(item.name), set()).add(choice)
+            if item.short_name:
+                short_names.setdefault(normalized_name(item.short_name), set()).add(choice)
+
+    matches, skipped = [], []
+    for line in lines.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, separator, folder = line.rpartition(" | ")
+        if not separator:
+            name = line
+        try:
+            subfolder = subfolder_name(folder)
+        except ValueError as exc:
+            skipped.append(f"{line} · {exc}")
+            continue
+        key = normalized_name(name)
+        choices = full_names.get(key) or short_names.get(key, set())
+        if len(choices) == 1:
+            section, title = next(iter(choices))
+            matches.append({"section": section, "name": title, "subfolder": subfolder})
+        elif choices:
+            options = ", ".join(f"{title} ({section})" for section, title in sorted(choices))
+            skipped.append(f"{name.strip()} · Multiple matches: {options}")
+        else:
+            skipped.append(f"{name.strip()} · No match")
+    return {"matches": matches, "skipped": skipped, "errors": errors}

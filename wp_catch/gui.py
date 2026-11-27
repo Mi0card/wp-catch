@@ -7,13 +7,12 @@ from PySide6.QtCore import QProcess, QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+    QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import store
-from .catalog import CATALOGS, THEME_SECTION
-from .download import SLUG
+from .catalog import CATALOGS
 
 
 def process(parent, *args):
@@ -24,9 +23,9 @@ def process(parent, *args):
 
 
 class AddListing(QDialog):
-    def __init__(self, parent):
+    def __init__(self, parent, entry=None):
         super().__init__(parent)
-        self.setWindowTitle("Add plugin or theme")
+        self.setWindowTitle("Edit listing" if entry else "Add plugin or theme")
         self.resize(640, 160)
         self.source = QComboBox()
         self.source.addItems(CATALOGS)
@@ -35,9 +34,8 @@ class AddListing(QDialog):
         self.name.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.name.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.name.lineEdit().setPlaceholderText("Type or select a GPLDL listing name")
-        self.slug = QLineEdit()
-        self.slug_label = QLabel()
-        self.slug_label.setBuddy(self.slug)
+        self.subfolder = QLineEdit()
+        self.subfolder.setPlaceholderText("Optional, e.g. Crocoblock")
         self.status = QLabel()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -45,17 +43,19 @@ class AddListing(QDialog):
         layout = QFormLayout(self)
         layout.addRow("Catalog", self.source)
         layout.addRow("Listing", self.name)
-        layout.addRow(self.slug_label, self.slug)
+        layout.addRow("Download subfolder", self.subfolder)
         layout.addRow(self.status)
         layout.addRow(buttons)
         self.job = None
+        if entry:
+            self.source.setCurrentText(entry["section"])
+            self.subfolder.setText(entry.get("subfolder", ""))
         self.source.currentTextChanged.connect(self.load_catalog)
         self.load_catalog(self.source.currentText())
+        if entry:
+            self.name.setEditText(entry["name"])
 
     def load_catalog(self, section):
-        theme = section == THEME_SECTION
-        self.slug_label.setText("Theme folder" if theme else "Plugin folder")
-        self.slug.setPlaceholderText("e.g. bricks" if theme else "e.g. jet-engine")
         if self.job:
             self.job.kill()
         self.name.clear()
@@ -87,11 +87,16 @@ class AddListing(QDialog):
 
     def accept(self):
         name = self.name.currentText().strip()
-        slug = self.slug.text().strip()
-        if not name or not SLUG.fullmatch(slug):
-            self.status.setText("Enter a listing name and a valid WordPress folder name.")
+        if not name:
+            self.status.setText("Choose a listing or enter its exact GPLDL name.")
             return
-        self.listing = store.plugin(name, slug, self.source.currentText())
+        try:
+            self.listing = store.plugin(
+                name, section=self.source.currentText(), subfolder=self.subfolder.text(),
+            )
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
         super().accept()
 
 
@@ -102,8 +107,8 @@ class Window(QWidget):
         self.resize(1040, 440)
         self.job = None
         self.snapshot = None
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status"])
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status", "Subfolder"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -112,7 +117,7 @@ class Window(QWidget):
         header = self.table.horizontalHeader()
         for column in (0, 3):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
-        for column in (1, 2):
+        for column in (1, 2, 4):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
 
         layout = QVBoxLayout(self)
@@ -123,6 +128,8 @@ class Window(QWidget):
             ("Download pending", lambda: self.launch("--download", "Checking and downloading…")),
             ("Sign in to GPLDL", self.sign_in),
             ("Add plugin or theme", self.add),
+            ("Import list…", self.import_list),
+            ("Edit selected", self.edit),
             ("Remove selected", self.remove),
         ):
             button = QPushButton(label)
@@ -180,9 +187,10 @@ class Window(QWidget):
         selected = self.table.currentRow()
         self.table.setRowCount(len(state["plugins"]))
         for row, plugin in enumerate(state["plugins"]):
-            for column, key in enumerate(("name", "latest", "downloaded", "status")):
-                item = QTableWidgetItem(plugin[key] or "—")
-                item.setToolTip(plugin[key])
+            for column, key in enumerate(("name", "latest", "downloaded", "status", "subfolder")):
+                value = plugin.get(key, "")
+                item = QTableWidgetItem(value or "—")
+                item.setToolTip(value)
                 self.table.setItem(row, column, item)
         if 0 <= selected < self.table.rowCount():
             self.table.selectRow(selected)
@@ -207,31 +215,145 @@ class Window(QWidget):
             self.message.setText(str(exc))
         else:
             self.message.clear()
+            self.refresh()
+            return True
         self.refresh()
+        return False
 
     def add(self):
-        dialog = AddListing(self)
+        self.edit_listing()
+
+    def selected_listing(self):
+        index = self.table.currentRow()
+        if self.snapshot and 0 <= index < len(self.snapshot["plugins"]):
+            return self.snapshot["plugins"][index]
+        self.message.setText("Select a listing first.")
+        return None
+
+    def edit(self):
+        entry = self.selected_listing()
+        if entry:
+            self.edit_listing(entry)
+
+    def edit_listing(self, previous=None):
+        dialog = AddListing(self, previous)
         if not dialog.exec():
             return
+        new = dialog.listing
+        old_key = store.listing_key(previous) if previous else None
+        new_key = store.listing_key(new)
 
-        def insert(state):
-            if any(row["slug"] == dialog.listing["slug"] for row in state["plugins"]):
-                raise ValueError("That WordPress folder name is already on the watchlist.")
-            state["plugins"].append(dialog.listing)
+        def update(state):
+            rows = state["plugins"]
+            indexes = {store.listing_key(row): index for index, row in enumerate(rows)}
+            if new_key != old_key and new_key in indexes:
+                raise ValueError("This listing is already on the watchlist.")
+            if old_key is None:
+                rows.append(new)
+                return
+            if old_key not in indexes:
+                raise ValueError("This listing is no longer on the watchlist.")
+            index = indexes[old_key]
+            if new_key == old_key:
+                row = rows[index]
+                if row["downloaded"]:
+                    row.setdefault("downloaded_subfolder", row.get("subfolder", ""))
+                row["subfolder"] = new["subfolder"]
+            else:
+                rows[index] = new
 
-        self.apply(insert)
+        self.apply(update)
 
     def remove(self):
-        index = self.table.currentRow()
-        if index < 0:
-            self.message.setText("Select a listing to remove it.")
+        entry = self.selected_listing()
+        if not entry:
             return
-        slug = self.snapshot["plugins"][index]["slug"]
+        key = store.listing_key(entry)
 
-        def remove_plugin(state):
-            state["plugins"] = [row for row in state["plugins"] if row["slug"] != slug]
+        def remove_listing(state):
+            state["plugins"] = [row for row in state["plugins"] if store.listing_key(row) != key]
 
-        self.apply(remove_plugin)
+        self.apply(remove_listing)
+
+    def import_list(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Import watchlist")
+        dialog.resize(600, 370)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Paste one GPLDL product name per line. Use Name | Subfolder to group downloads."))
+        names = QPlainTextEdit()
+        names.setPlaceholderText("JetEngine | Crocoblock\nBricks - Bricks WordPress Theme")
+        layout.addWidget(names)
+        load = QPushButton("Load text file…")
+        layout.addWidget(load)
+
+        def load_text():
+            path, _ = QFileDialog.getOpenFileName(dialog, "Load watchlist names", "", "Text files (*.txt);;All files (*)")
+            if path:
+                try:
+                    names.setPlainText(Path(path).read_text(encoding="utf-8-sig"))
+                except (OSError, ValueError) as exc:
+                    QMessageBox.warning(dialog, "Could not read the list", str(exc))
+
+        load.clicked.connect(load_text)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Find matches")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() and names.toPlainText().strip():
+            self.launch("--match-import", "Matching against GPLDL catalogs…",
+                        names.toPlainText().encode("utf-8"), self.preview_import)
+        dialog.deleteLater()
+
+    def preview_import(self, output):
+        result = json.loads(output)
+        existing = {store.listing_key(row) for row in store.load()["plugins"]}
+        additions, skipped = [], result["skipped"]
+        for entry in result["matches"]:
+            key = store.listing_key(entry)
+            if key in existing:
+                skipped.append(f"{entry['name']} · Already listed")
+                continue
+            existing.add(key)
+            additions.append(store.plugin(entry["name"], section=entry["section"], subfolder=entry["subfolder"]))
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Review watchlist import")
+        dialog.resize(720, 450)
+        layout = QVBoxLayout(dialog)
+        summary = QPlainTextEdit()
+        summary.setReadOnly(True)
+        lines = [f"Ready to add: {len(additions)}"]
+        lines.extend(f"{row['name']}  [{row['section']}]"
+                     + (f" → {row['subfolder']}" if row["subfolder"] else "") for row in additions)
+        if skipped:
+            lines.extend(["", "Skipped", *skipped])
+        if result["errors"]:
+            lines.extend(["", "Catalog errors", *result["errors"]])
+        summary.setPlainText("\n".join(lines))
+        layout.addWidget(summary)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        submit = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        submit.setText("Add matched entries")
+        submit.setEnabled(bool(additions))
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec():
+            count = 0
+
+            def insert(state):
+                nonlocal count
+                known = {store.listing_key(row) for row in state["plugins"]}
+                rows = [row for row in additions if store.listing_key(row) not in known]
+                state["plugins"].extend(rows)
+                count = len(rows)
+
+            if self.apply(insert):
+                self.message.setText(f"Added {count} entries.")
+        else:
+            self.message.clear()
+        dialog.deleteLater()
 
     def choose_folder(self):
         if self.snapshot is None:
@@ -286,33 +408,36 @@ class Window(QWidget):
             self.launch("--sign-in", "Signing in to GPLDL…", payload)
         dialog.deleteLater()
 
-    def launch(self, arg, label, payload=None):
+    def launch(self, arg, label, payload=None, callback=None):
         if self.job:
             return
         self.message.setText(label)
         job = self.job = process(self, arg)
-        job.finished.connect(self.finished)
+        job.finished.connect(lambda code: self.finished(code, callback))
         if payload is not None:
-            def send_credentials():
+            def send_input():
                 nonlocal payload
                 job.write(payload)
                 job.closeWriteChannel()
                 payload = None
 
-            job.started.connect(send_credentials)
+            job.started.connect(send_input)
         for action in self.actions:
             action.setEnabled(False)
         job.start()
 
-    def finished(self, code):
+    def finished(self, code, callback=None):
         job, self.job = self.job, None
         error = bytes(job.readAllStandardError()).decode(errors="replace").strip()
         output = bytes(job.readAllStandardOutput()).decode(errors="replace").strip()
-        self.message.setText((error or output or "Command failed.") if code else output or "Done.")
+        if code or callback is None:
+            self.message.setText((error or output or "Command failed.") if code else output or "Done.")
         job.deleteLater()
         for action in self.actions:
             action.setEnabled(True)
         self.refresh()
+        if not code and callback:
+            callback(output)
 
     def closeEvent(self, event):
         if self.job:

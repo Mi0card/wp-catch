@@ -17,16 +17,20 @@ python -m venv .venv
 ```
 
 1. Use **Check now** to see the latest versions published in GPLDL's catalog.
-   To add a plugin or theme, choose its catalog and listing, then enter its
-   WordPress folder name. For Bricks, choose **WordPress themes**, select
-   **Bricks - Bricks WordPress Theme**, and enter `bricks`.
+   Add a plugin or theme by selecting its GPLDL listing. To add several at once,
+   use **Import list…**, then paste names or load a text file. Enter one GPLDL
+   listing name or short product name per line. Use `Name | Subfolder` to group
+   downloads and prefix comment lines with `#`. Review the matches before
+   adding them. Duplicate, unmatched and ambiguous entries are shown separately.
 2. Click **Sign in to GPLDL** and enter your GPLDL credentials. The app sends
    them to GPLDL over HTTPS and saves the session cookie locally. It does not
    store your password.
 3. Click **Download pending** to try your first authenticated download. ZIPs are
-   saved under `<download folder>/<WordPress folder>/<version>.zip`. WP Catch
-   checks the version in the plugin header or the theme’s `style.css` and retains
-   older ZIPs.
+   saved under `<download folder>/<optional subfolder>/<WordPress folder>/<version>.zip`.
+   WP Catch detects the WordPress folder from the ZIP and checks the version in
+   the plugin header or the theme’s `style.css`. Use **Edit selected** to change a
+   listing or its subfolder. Subfolder edits apply to future downloads. Existing
+   ZIPs stay where they are.
 4. Click **Enable 6-hour checks** to run a systemd user timer. Select **Download
    automatically during scheduled checks** to let the timer also download ZIPs.
    The timer runs without the app window while your user service manager is
