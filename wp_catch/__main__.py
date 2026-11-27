@@ -36,7 +36,7 @@ def configure_timer(enable):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="wp-catch", description="Watch GPLDL for WordPress plugin updates.")
+    parser = argparse.ArgumentParser(prog="wp-catch", description="Watch GPLDL for WordPress plugin and theme updates.")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true", help="Check watched versions")
     actions.add_argument("--download", action="store_true", help="Check and download pending ZIPs")

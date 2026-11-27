@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import store
-from .catalog import CATALOGS
+from .catalog import CATALOGS, THEME_SECTION
 from .download import SLUG
 
 
@@ -23,10 +23,10 @@ def process(parent, *args):
     return job
 
 
-class AddPlugin(QDialog):
+class AddListing(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle("Add plugin")
+        self.setWindowTitle("Add plugin or theme")
         self.resize(640, 160)
         self.source = QComboBox()
         self.source.addItems(CATALOGS)
@@ -36,7 +36,8 @@ class AddPlugin(QDialog):
         self.name.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.name.lineEdit().setPlaceholderText("Type or select a GPLDL listing name")
         self.slug = QLineEdit()
-        self.slug.setPlaceholderText("e.g. jet-engine")
+        self.slug_label = QLabel()
+        self.slug_label.setBuddy(self.slug)
         self.status = QLabel()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -44,7 +45,7 @@ class AddPlugin(QDialog):
         layout = QFormLayout(self)
         layout.addRow("Catalog", self.source)
         layout.addRow("Listing", self.name)
-        layout.addRow("WordPress plugin folder", self.slug)
+        layout.addRow(self.slug_label, self.slug)
         layout.addRow(self.status)
         layout.addRow(buttons)
         self.job = None
@@ -52,13 +53,16 @@ class AddPlugin(QDialog):
         self.load_catalog(self.source.currentText())
 
     def load_catalog(self, section):
+        theme = section == THEME_SECTION
+        self.slug_label.setText("Theme folder" if theme else "Plugin folder")
+        self.slug.setPlaceholderText("e.g. bricks" if theme else "e.g. jet-engine")
         if self.job:
             self.job.kill()
-            self.job.deleteLater()
         self.name.clear()
         self.status.setText("Loading listings…")
         self.job = process(self, "--catalog", section)
         self.job.finished.connect(self.catalog_loaded)
+        self.job.finished.connect(self.job.deleteLater)
         self.job.start()
 
     def catalog_loaded(self, code):
@@ -73,7 +77,6 @@ class AddPlugin(QDialog):
             self.name.addItems(json.loads(bytes(job.readAllStandardOutput())))
             self.name.setEditText(value)
             self.status.clear()
-        job.deleteLater()
 
     def done(self, result):
         if self.job:
@@ -86,9 +89,9 @@ class AddPlugin(QDialog):
         name = self.name.currentText().strip()
         slug = self.slug.text().strip()
         if not name or not SLUG.fullmatch(slug):
-            self.status.setText("Enter a listing name and a valid WordPress plugin folder.")
+            self.status.setText("Enter a listing name and a valid WordPress folder name.")
             return
-        self.plugin = store.plugin(name, slug, self.source.currentText())
+        self.listing = store.plugin(name, slug, self.source.currentText())
         super().accept()
 
 
@@ -100,7 +103,7 @@ class Window(QWidget):
         self.job = None
         self.snapshot = None
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Plugin", "GPLDL version", "Downloaded", "Status"])
+        self.table.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -119,7 +122,7 @@ class Window(QWidget):
             ("Check now", lambda: self.launch("--check", "Checking GPLDL…")),
             ("Download pending", lambda: self.launch("--download", "Checking and downloading…")),
             ("Sign in to GPLDL", self.sign_in),
-            ("Add plugin", self.add),
+            ("Add plugin or theme", self.add),
             ("Remove selected", self.remove),
         ):
             button = QPushButton(label)
@@ -207,21 +210,21 @@ class Window(QWidget):
         self.refresh()
 
     def add(self):
-        dialog = AddPlugin(self)
+        dialog = AddListing(self)
         if not dialog.exec():
             return
 
         def insert(state):
-            if any(row["slug"] == dialog.plugin["slug"] for row in state["plugins"]):
-                raise ValueError("That WordPress plugin folder is already on the watchlist.")
-            state["plugins"].append(dialog.plugin)
+            if any(row["slug"] == dialog.listing["slug"] for row in state["plugins"]):
+                raise ValueError("That WordPress folder name is already on the watchlist.")
+            state["plugins"].append(dialog.listing)
 
         self.apply(insert)
 
     def remove(self):
         index = self.table.currentRow()
         if index < 0:
-            self.message.setText("Select a plugin to remove it.")
+            self.message.setText("Select a listing to remove it.")
             return
         slug = self.snapshot["plugins"][index]["slug"]
 

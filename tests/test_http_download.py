@@ -58,7 +58,10 @@ class GPLDLFixture(BaseHTTPRequestHandler):
             data = io.BytesIO()
             version = self.server.archive_version or self.server.version
             with ZipFile(data, "w") as archive:
-                archive.writestr("fixture/main.php", f"<?php\n/*\nPlugin Name: Fixture\nVersion: {version}\n*/")
+                if self.server.theme:
+                    archive.writestr("fixture/style.css", f"/*\nTheme Name: Fixture\nVersion: {version}\n*/")
+                else:
+                    archive.writestr("fixture/main.php", f"<?php\n/*\nPlugin Name: Fixture\nVersion: {version}\n*/")
             self.reply(200, data.getvalue(), [("Content-Type", "application/zip")])
         else:
             self.reply(404)
@@ -85,6 +88,7 @@ class HTTPDownloadTests(unittest.TestCase):
         self.server.version = "1.2.7.1"
         self.server.archive_version = None
         self.server.expired = False
+        self.server.theme = False
         self.server.downloads = 0
         runner = threading.Thread(target=self.server.serve_forever, daemon=True)
         runner.start()
@@ -102,7 +106,7 @@ class HTTPDownloadTests(unittest.TestCase):
         self.folder = root / "packages"
         self.session_file = root / "data" / "session.cookies"
         for target, value in (
-            ("wp_catch.catalog.CATALOGS", {SECTION: base + "/catalog/"}),
+            ("wp_catch.catalog.CATALOGS", {section: base + "/catalog/" for section in (SECTION, catalog.THEME_SECTION)}),
             ("wp_catch.catalog.is_gpldl_url", local),
             ("wp_catch.session.is_gpldl_url", local),
             ("wp_catch.session.is_https_url", local),
@@ -134,6 +138,17 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(self.server.downloads, 2)
         self.assertEqual(sorted(path.name for path in (self.folder / "fixture").glob("*.zip")),
                          ["1.10.zip", "1.2.7.1.zip"])
+
+    def test_theme_download_checks_the_version_in_style_css(self):
+        session.sign_in("member", "fixture-password")
+        state = store.load()
+        state["plugins"][0]["section"] = catalog.THEME_SECTION
+        store.save(state)
+        self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
+        self.assertIn("Theme Name", store.load()["plugins"][0]["status"])
+        self.server.theme = True
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        self.assertTrue((self.folder / "fixture" / "1.2.7.1.zip").is_file())
 
     def test_expired_session_and_mismatched_zip_leave_download_pending(self):
         session.sign_in("member", "fixture-password")

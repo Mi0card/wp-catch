@@ -82,6 +82,6 @@ def download_pending(session, state, pending, folder, scheduled):
             row["status"] = "Downloaded"
             saved += 1
             if scheduled:
-                notify("Plugin ZIP downloaded", f"{row['slug']} {row['latest']}")
+                notify("WordPress ZIP downloaded", f"{row['slug']} {row['latest']}")
         store.save(state)
     return saved

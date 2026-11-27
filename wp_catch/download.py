@@ -7,22 +7,28 @@ from zipfile import BadZipFile, ZipFile
 
 from packaging.version import InvalidVersion, Version
 
+from .catalog import THEME_SECTION
 from .session import SignInRequired
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]*")
 HEADER = r"(?im)^[ \t/*#@]*{}:[ \t]*([^\r\n]+)"
 
 
-def verify_archive(path: Path, slug: str, version: str):
+def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False):
+    name_field = "Theme Name" if theme else "Plugin Name"
     try:
         with ZipFile(path) as archive:
             for entry in archive.infolist():
                 parts = PurePosixPath(entry.filename).parts
-                if len(parts) != 2 or parts[0] != slug or not parts[1].lower().endswith(".php"):
+                if len(parts) != 2 or parts[0] != slug:
+                    continue
+                if theme and parts[1] != "style.css":
+                    continue
+                if not theme and not parts[1].lower().endswith(".php"):
                     continue
                 with archive.open(entry) as file:
                     header = file.read(8192).decode("utf-8-sig", errors="replace")
-                if not re.search(HEADER.format("Plugin Name"), header):
+                if not re.search(HEADER.format(name_field), header):
                     continue
                 match = re.search(HEADER.format("Version"), header)
                 if match:
@@ -34,7 +40,7 @@ def verify_archive(path: Path, slug: str, version: str):
                         continue
     except BadZipFile as exc:
         raise ValueError("The response was not a valid ZIP.") from exc
-    raise ValueError(f"No {slug} plugin header declaring version {version} was found in the ZIP.")
+    raise ValueError(f"No {name_field} header for {slug} declaring version {version} was found in the ZIP.")
 
 
 MAX_ZIP_BYTES = 512 * 1024 * 1024
@@ -68,13 +74,14 @@ def save_response(session, url, path):
 
 def download(session, product, folder, url):
     slug, version = product["slug"], str(Version(product["latest"]))
+    theme = product["section"] == THEME_SECTION
     if not SLUG.fullmatch(slug):
-        raise ValueError("Invalid WordPress plugin folder name.")
+        raise ValueError("Invalid WordPress folder name.")
     directory = folder / slug
     target = directory / f"{version}.zip"
     if target.is_file():
         try:
-            verify_archive(target, slug, version)
+            verify_archive(target, slug, version, theme=theme)
         except ValueError:
             pass
         else:
@@ -86,5 +93,5 @@ def download(session, product, folder, url):
     with TemporaryDirectory(prefix=".wp-catch-", dir=directory) as temp:
         archive = Path(temp) / "download.zip"
         save_response(session, url, archive)
-        verify_archive(archive, slug, version)
+        verify_archive(archive, slug, version, theme=theme)
         archive.replace(target)

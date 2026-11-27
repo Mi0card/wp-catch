@@ -1,8 +1,8 @@
 # WP Catch
 
-A Linux desktop watchlist and ZIP downloader for WordPress plugins on GPLDL.
+A Linux desktop watchlist and ZIP downloader for WordPress plugins and themes on GPLDL.
 The initial watchlist includes Elementor Pro, JetEngine, and JetSmartFilters.
-WordPress plugins and WooCommerce extensions are supported.
+The watchlist supports the WordPress plugins, WordPress themes, and WooCommerce extensions catalogs.
 
 ## Run on CachyOS
 
@@ -17,14 +17,16 @@ python -m venv .venv
 ```
 
 1. Use **Check now** to see the latest versions published in GPLDL's catalog.
-   To add a plugin, choose its listing and enter its WordPress plugin folder.
-   For example, JetEngine uses `jet-engine`.
+   To add a plugin or theme, choose its catalog and listing, then enter its
+   WordPress folder name. For Bricks, choose **WordPress themes**, select
+   **Bricks - Bricks WordPress Theme**, and enter `bricks`.
 2. Click **Sign in to GPLDL** and enter your GPLDL credentials. The app sends
    them to GPLDL over HTTPS and saves the session cookie locally. It does not
    store your password.
 3. Click **Download pending** to try your first authenticated download. ZIPs are
-   saved under `<download folder>/<plugin folder>/<version>.zip`. WP Catch reads
-   the plugin header inside each ZIP to check its version and retains older ZIPs.
+   saved under `<download folder>/<WordPress folder>/<version>.zip`. WP Catch
+   checks the version in the plugin header or the theme’s `style.css` and retains
+   older ZIPs.
 4. Click **Enable 6-hour checks** to run a systemd user timer. Select **Download
    automatically during scheduled checks** to let the timer also download ZIPs.
    The timer runs without the app window while your user service manager is
