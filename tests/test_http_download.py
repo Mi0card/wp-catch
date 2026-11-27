@@ -139,8 +139,8 @@ class HTTPDownloadTests(unittest.TestCase):
             self.server.version = "1.10"
             self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
         self.assertEqual(self.server.downloads, 2)
-        self.assertEqual(sorted(path.name for path in (self.folder / "fixture").glob("*.zip")),
-                         ["1.10.zip", "1.2.7.1.zip"])
+        self.assertEqual(sorted(path.name for path in self.folder.glob("*.zip")),
+                         ["fixture-1.10.zip", "fixture-1.2.7.1.zip"])
 
     def test_bulk_matching_and_automatic_folder_with_download_group(self):
         with patch.object(catalog, "CATALOGS", {SECTION: catalog.CATALOGS[SECTION]}):
@@ -154,7 +154,7 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
         row = store.load()["plugins"][0]
         self.assertEqual(row["slug"], "fixture")
-        old = self.folder / "Crocoblock" / "fixture" / "1.2.7.1.zip"
+        old = self.folder / "Crocoblock" / "fixture-1.2.7.1.zip"
         self.assertTrue(old.is_file())
         state = store.load()
         state["plugins"][0]["subfolder"] = "New group"
@@ -162,7 +162,7 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(worker.check(download_requested=True), (0, 0, 0))
         self.server.version = "1.2.8"
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
-        self.assertTrue((self.folder / "New group" / "fixture" / "1.2.8.zip").is_file())
+        self.assertTrue((self.folder / "New group" / "fixture-1.2.8.zip").is_file())
         self.assertTrue(old.is_file())
 
     def test_theme_download_checks_the_version_in_style_css(self):
@@ -175,7 +175,7 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertIn("Theme Name", store.load()["plugins"][0]["status"])
         self.server.theme = True
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
-        self.assertTrue((self.folder / "Themes" / "fixture" / "1.2.7.1.zip").is_file())
+        self.assertTrue((self.folder / "Themes" / "fixture-1.2.7.1.zip").is_file())
 
     def test_legacy_theme_archive_is_kept_when_theme_root_is_set(self):
         state = store.load()
@@ -194,7 +194,7 @@ class HTTPDownloadTests(unittest.TestCase):
         session.sign_in("member", "fixture-password")
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
         self.assertTrue(target.is_file())
-        self.assertTrue((Path(state["theme_folder"]) / "fixture" / "1.2.8.zip").is_file())
+        self.assertTrue((Path(state["theme_folder"]) / "fixture-1.2.8.zip").is_file())
 
     def test_single_listing_download_honors_folder_override(self):
         state = store.load()
@@ -211,7 +211,7 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(saved["plugins"][1], untouched)
         self.assertEqual(saved["last_check"], "")
         self.assertEqual(saved["plugins"][0]["downloaded_root"], str(destination))
-        self.assertTrue((destination / "Group" / "fixture" / "1.2.7.1.zip").is_file())
+        self.assertTrue((destination / "Group" / "fixture-1.2.7.1.zip").is_file())
         with self.assertRaises(ValueError):
             store.plugin(NAME, download_folder="relative/path")
 

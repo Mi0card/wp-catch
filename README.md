@@ -26,19 +26,20 @@ python -m venv .venv
    them to GPLDL over HTTPS and saves the session cookie locally. It does not
    store your password.
 3. Click **Download pending** to try your first authenticated download. ZIPs are
-   saved under `<download folder>/<optional subfolder>/<WordPress folder>/<version>.zip`.
+   saved under `<download folder>/<optional subfolder>/<WordPress folder>-<version>.zip`.
    WP Catch detects the WordPress folder from the ZIP and checks the version in
    the plugin header or the theme’s `style.css`. Use **Edit selected** to change a
    listing, its optional download folder override, or its subfolder. An override
    replaces the tab's download folder. The subfolder, if set, goes inside it.
-   Folder changes apply to future downloads. Existing
-   ZIPs stay where they are. The **Plugins** tab includes WooCommerce
+   The **Folder override** column shows custom locations. Folder changes and
+   the new ZIP filename apply to future downloads. Existing ZIPs stay where they
+   are, and WP Catch still recognizes older downloads saved in plugin folders. The **Plugins** tab includes WooCommerce
    extensions. Use the **Themes** tab for themes. Each tab has its own
    **Choose folder…** and **Open folder** controls. The default themes folder
    is `Themes` inside the existing download folder. Drag column dividers to
    resize them, or click a column heading to sort. The app remembers each
-   table's layout. Right-click an entry for a one-time check, ZIP download, or
-   confirmed removal from the watchlist.
+   table's layout. Right-click an entry to edit it, check it once, download its
+   ZIP, or remove it from the watchlist after confirmation.
 4. On Linux with systemd, click **Enable 6-hour checks** to run a systemd user timer. Select **Download
    automatically during scheduled checks** to let the timer also download ZIPs.
    The timer runs without the app window while your user service manager is

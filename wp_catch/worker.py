@@ -56,8 +56,11 @@ def check(download_requested=False, scheduled=False, listing_key=None):
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
             if downloaded is not None:
                 previous_root = store.listing_root(state, row, previous=True)
-                archive = store.archive_folder(previous_root, row, previous=True) / f"{downloaded}.zip"
-                if not archive.is_file():
+                group = store.archive_group(previous_root, row, previous=True)
+                slug = row["slug"]
+                archive = group / store.archive_name(slug, downloaded)
+                legacy_archive = group / slug / f"{downloaded}.zip"
+                if not (archive.is_file() or legacy_archive.is_file()):
                     row["downloaded"] = ""
                     downloaded = None
             if downloaded is None or latest > downloaded:
@@ -81,7 +84,8 @@ def download_pending(session, state, pending, scheduled):
         try:
             folder = store.listing_root(state, row)
             occupied = {
-                store.archive_folder(store.listing_root(state, other, previous=previous), other, previous=previous)
+                (store.archive_group(store.listing_root(state, other, previous=previous), other, previous=previous),
+                 other["slug"])
                 for other in state["plugins"]
                 if other is not row and other["slug"]
                 for previous in (False, True)

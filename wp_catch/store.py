@@ -62,11 +62,15 @@ def listing_root(state, row, *, previous=False):
     return Path(override) if override else download_root(state, theme=row["section"] == THEME_SECTION)
 
 
-def archive_folder(root, row, *, previous=False):
+def archive_group(root, row, *, previous=False):
     group = row.get("subfolder", "")
     if previous:
         group = row.get("downloaded_subfolder", group)
-    return root / subfolder_name(group) / row["slug"]
+    return root / subfolder_name(group)
+
+
+def archive_name(slug, version):
+    return f"{slug}-{version}.zip"
 
 
 def load():

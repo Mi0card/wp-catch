@@ -9,7 +9,7 @@ from packaging.version import InvalidVersion, Version
 
 from .catalog import THEME_SECTION
 from .session import SignInRequired
-from .store import archive_folder, subfolder_name
+from .store import archive_group, archive_name
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]*")
 HEADER = r"(?im)^[ \t/*#@]*{}:[ \t]*([^\r\n]+)"
@@ -84,27 +84,25 @@ def download(session, product, folder, url, occupied):
     theme = product["section"] == THEME_SECTION
     if slug and not SLUG.fullmatch(slug):
         raise ValueError("Invalid WordPress folder name.")
-    directory = archive_folder(folder, product)
-    if slug and directory in occupied:
-        raise ValueError("Another watchlist entry uses this ZIP folder. Choose a different subfolder.")
-    target = directory / f"{version}.zip"
-    if slug and target.is_file():
-        try:
-            return verify_archive(target, slug, version, theme=theme)
-        except ValueError:
-            pass
+    group = archive_group(folder, product)
+    if slug:
+        if (group, slug) in occupied:
+            raise ValueError("Another watchlist entry uses this ZIP name. Choose a different subfolder.")
+        target = group / archive_name(slug, version)
+        if target.is_file():
+            try:
+                return verify_archive(target, slug, version, theme=theme)
+            except ValueError:
+                pass
     if not session.signed_in:
         raise SignInRequired("Sign in to GPLDL to download updates.")
 
-    group = folder / subfolder_name(product.get("subfolder", ""))
     group.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".wp-catch-", dir=group) as temp:
         archive = Path(temp) / "download.zip"
         save_response(session, url, archive)
         detected = verify_archive(archive, slug, version, theme=theme)
-        directory = group / detected
-        if directory in occupied:
-            raise ValueError("Another watchlist entry uses this ZIP folder. Choose a different subfolder.")
-        directory.mkdir(exist_ok=True)
-        archive.replace(directory / f"{version}.zip")
+        if (group, detected) in occupied:
+            raise ValueError("Another watchlist entry uses this ZIP name. Choose a different subfolder.")
+        archive.replace(group / archive_name(detected, version))
         return detected

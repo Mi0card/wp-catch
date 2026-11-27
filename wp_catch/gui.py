@@ -128,13 +128,13 @@ class VersionItem(QTableWidgetItem):
 
 
 class WatchlistTable(QTableWidget):
-    FIELDS = ("name", "latest", "downloaded", "status", "subfolder")
+    FIELDS = ("name", "latest", "downloaded", "status", "subfolder", "download_folder")
 
     def __init__(self, settings, settings_key):
         super().__init__(0, len(self.FIELDS))
         self.settings = settings
         self.settings_key = settings_key
-        self.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status", "Subfolder"])
+        self.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status", "Subfolder", "Folder override"])
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -142,7 +142,7 @@ class WatchlistTable(QTableWidget):
         self.verticalHeader().hide()
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for column, width in enumerate((380, 110, 105, 250, 125)):
+        for column, width in enumerate((350, 110, 105, 220, 125, 220)):
             self.setColumnWidth(column, width)
         header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
         state = settings.value(settings_key)
@@ -441,6 +441,7 @@ class Window(QWidget):
         menu = QMenu(self)
         check = menu.addAction("Check now")
         download = menu.addAction("Download latest ZIP")
+        edit = menu.addAction("Edit…")
         menu.addSeparator()
         remove = menu.addAction("Remove from watchlist…")
         action = menu.exec(table.viewport().mapToGlobal(point))
@@ -451,6 +452,8 @@ class Window(QWidget):
             self.launch("--check", f"Checking {entry['name']}…", arguments=("--listing", *key))
         elif action is download:
             self.launch("--download", f"Checking and downloading {entry['name']}…", arguments=("--listing", *key))
+        elif action is edit:
+            self.edit_listing(entry)
         elif action is remove:
             self.remove_listing(entry)
 
