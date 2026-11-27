@@ -1,0 +1,75 @@
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+
+from . import store
+from .catalog import CATALOGS, fetch_catalog
+
+
+def configure_timer(enable):
+    if shutil.which("systemctl") is None:
+        raise RuntimeError("The background timer requires systemd.")
+    units = store.CONFIG.parent / "systemd" / "user"
+    if not enable:
+        command = ["systemctl", "--user", "disable", "--now", "wp-catch.timer"]
+    else:
+        units.mkdir(parents=True, exist_ok=True)
+        # Escape systemd specifiers and environment expansion in the executable path.
+        executable = json.dumps(sys.executable.replace("%", "%%").replace("$", "$$"), ensure_ascii=False)
+        (units / "wp-catch.service").write_text(
+            "[Unit]\nDescription=Check the WP Catch watchlist\n\n"
+            f"[Service]\nType=oneshot\nExecStart={executable} -m wp_catch --scheduled\n",
+            encoding="utf-8",
+        )
+        (units / "wp-catch.timer").write_text(
+            "[Unit]\nDescription=Check GPLDL every six hours\n\n"
+            "[Timer]\nOnCalendar=*-*-* 00/6:00:00\nPersistent=true\n\n"
+            "[Install]\nWantedBy=timers.target\n",
+            encoding="utf-8",
+        )
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
+        command = ["systemctl", "--user", "enable", "--now", "wp-catch.timer"]
+    subprocess.run(command, check=True, timeout=15)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="wp-catch", description="Watch GPLDL for WordPress plugin updates.")
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument("--check", action="store_true", help="Check watched versions")
+    actions.add_argument("--download", action="store_true", help="Check and download pending ZIPs")
+    actions.add_argument("--scheduled", action="store_true", help="Run one background check")
+    actions.add_argument("--sign-in", action="store_true", help="Open the dedicated GPLDL browser profile")
+    actions.add_argument("--catalog", choices=CATALOGS, help=argparse.SUPPRESS)
+    actions.add_argument("--enable-timer", action="store_true", help="Enable checks every six hours")
+    actions.add_argument("--disable-timer", action="store_true", help="Disable background checks")
+    args = parser.parse_args()
+    try:
+        if args.enable_timer or args.disable_timer:
+            configure_timer(args.enable_timer)
+        elif args.catalog:
+            print(json.dumps(sorted({item.name for item in fetch_catalog(args.catalog)})))
+        elif args.sign_in:
+            from .download import sign_in
+
+            with store.lock():
+                sign_in()
+        elif args.check or args.download or args.scheduled:
+            from .worker import check
+
+            pending, errors = check(args.download, args.scheduled)
+            print(f"Checked the watchlist. {pending} item(s) needed a download. {errors} catalog error(s).")
+            return int(bool(errors))
+        else:
+            from .gui import run
+
+            return run()
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

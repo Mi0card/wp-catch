@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wp-catch"
+version = "0.1.0"
+description = "Linux desktop watchlist and ZIP downloader for WordPress plugins on GPLDL"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "beautifulsoup4>=4.12,<5",
+    "packaging>=24,<27",
+    "playwright>=1.50,<2",
+    "PySide6-Essentials>=6.8,<7",
+]
+
+[project.scripts]
+wp-catch = "wp_catch.__main__:main"
+
+[tool.setuptools]
+packages = ["wp_catch"]
