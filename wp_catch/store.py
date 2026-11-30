@@ -1,6 +1,7 @@
 import json
 import os
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -102,6 +103,16 @@ def reconcile_download(state, row):
         row["downloaded"] = ""
         if row["status"] in {"Downloaded", "Local version is newer"}:
             row["status"] = "Download pending" if row["latest"] else "Waiting for check"
+
+
+def record_history(state, row, action, version):
+    state.setdefault("history", []).append({
+        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "name": row["name"],
+        "section": row["section"],
+        "version": version,
+        "action": action,
+    })
 
 
 def load():

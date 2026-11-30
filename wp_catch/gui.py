@@ -226,6 +226,9 @@ class Window(QWidget):
             controls.addWidget(button)
             self.actions.append(button)
         controls.addStretch()
+        history = QPushButton("History…")
+        history.clicked.connect(lambda: self.show_history())
+        controls.addWidget(history)
         settings = QPushButton("Settings…")
         settings.clicked.connect(self.open_settings)
         controls.addWidget(settings)
@@ -551,6 +554,7 @@ class Window(QWidget):
         download = menu.addAction("Download latest ZIP")
         show_zip = menu.addAction("Show ZIP in folder")
         show_zip.setEnabled(store.downloaded_archive(self.snapshot, entry) is not None)
+        history = menu.addAction("Update history…")
         edit = menu.addAction("Edit…")
         menu.addSeparator()
         remove = menu.addAction("Remove from watchlist…")
@@ -564,10 +568,54 @@ class Window(QWidget):
             self.launch("--download", f"Checking and downloading {entry['name']}…", arguments=("--listing", *key))
         elif action is show_zip:
             self.show_downloaded_zip(entry)
+        elif action is history:
+            self.show_history(entry)
         elif action is edit:
             self.edit_listing(entry)
         elif action is remove:
             self.remove_listing(entry)
+
+    def show_history(self, entry=None):
+        try:
+            events = store.load().get("history", [])
+        except (OSError, ValueError) as exc:
+            self.message.setText(f"Could not load update history · {exc}")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Update history · {entry['name']}" if entry else "Update history")
+        dialog.resize(920, 460)
+        layout = QVBoxLayout(dialog)
+        if entry:
+            key = store.listing_key(entry)
+            events = [event for event in events if store.listing_key(event) == key]
+        if events:
+            table = QTableWidget(len(events), 5)
+            table.setHorizontalHeaderLabels(["Date", "Name", "Catalog", "Version", "Event"])
+            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            table.setAlternatingRowColors(True)
+            table.verticalHeader().hide()
+            header = table.horizontalHeader()
+            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+            for index, event in enumerate(reversed(events)):
+                date = datetime.fromisoformat(event["date"]).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+                columns = (date, event["name"], event["section"], event["version"], event["action"])
+                for column, value in enumerate(columns):
+                    item = VersionItem(value) if column == 3 else QTableWidgetItem(value)
+                    item.setToolTip(value)
+                    table.setItem(index, column, item)
+            table.setSortingEnabled(True)
+            table.sortItems(0, Qt.SortOrder.DescendingOrder)
+            layout.addWidget(table)
+        else:
+            layout.addWidget(QLabel("No update history yet. New version detections and ZIP downloads will appear here."))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+        dialog.deleteLater()
 
     def show_downloaded_zip(self, entry):
         path = store.downloaded_archive(self.snapshot, entry)

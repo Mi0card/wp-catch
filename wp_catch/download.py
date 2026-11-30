@@ -86,7 +86,7 @@ def save_response(session, url, path):
             raise ValueError(f"GPLDL download failed (HTTP {exc.code}). Check the listing on GPLDL.") from None
 
 
-def download(session, product, folder, url, occupied, *, force=False):
+def download(session, product, folder, url, occupied, *, force=False) -> tuple[str, bool]:
     slug, version = product["slug"], str(Version(product["latest"]))
     theme = product["section"] == THEME_SECTION
     if slug and not SLUG.fullmatch(slug):
@@ -98,7 +98,7 @@ def download(session, product, folder, url, occupied, *, force=False):
         target = group / archive_name(slug, version)
         if not force and target.is_file():
             try:
-                return verify_archive(target, slug, version, theme=theme)
+                return verify_archive(target, slug, version, theme=theme), False
             except ValueError:
                 pass
     if not session.signed_in:
@@ -112,4 +112,4 @@ def download(session, product, folder, url, occupied, *, force=False):
         if (group, detected) in occupied:
             raise ValueError("Another watchlist entry uses this ZIP name. Choose a different subfolder.")
         archive.replace(group / archive_name(detected, version))
-        return detected
+        return detected, True

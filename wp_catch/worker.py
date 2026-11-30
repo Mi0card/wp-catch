@@ -53,8 +53,11 @@ def check(download_requested=False, scheduled=False, listing_key=None):
                 row["status"] = "Listing not found" if not versions else "Multiple versions listed"
                 continue
             listing = versions.pop()
+            latest = Version(listing.version)
+            previous = row["latest"]
+            if not previous or Version(previous) != latest:
+                store.record_history(state, row, "Version detected", listing.version)
             row["latest"] = listing.version
-            latest = Version(row["latest"])
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
             if downloaded is None or latest > downloaded or (force_download and latest == downloaded):
                 if listing.premium and (not listing.download_url or not session.signed_in):
@@ -89,7 +92,7 @@ def download_pending(session, state, pending, scheduled, *, force=False):
                 for previous in (False, True)
                 if not previous or other["downloaded"]
             }
-            slug = download(session, row, folder, url, occupied, force=force)
+            slug, fetched = download(session, row, folder, url, occupied, force=force)
         except (PremiumRequired, SignInRequired) as exc:
             row["status"] = str(exc)
         except Exception as exc:
@@ -101,6 +104,8 @@ def download_pending(session, state, pending, scheduled, *, force=False):
             row["downloaded"] = row["latest"]
             row["downloaded_layout"] = "flat"
             row["status"] = "Downloaded"
+            if fetched:
+                store.record_history(state, row, "ZIP downloaded", row["downloaded"])
             saved += 1
             if scheduled:
                 notify("WordPress ZIP downloaded", f"{row['slug']} {row['latest']}")

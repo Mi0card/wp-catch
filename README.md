@@ -88,6 +88,14 @@ tray** separately. Minimize to tray is on by default. Click the tray icon or
 choose **Open WP Catch** to restore the window, and choose **Quit** to exit.
 WP Catch remembers the window size and column layout between launches.
 
+## Update history
+
+Open **History…** for all entries, or right-click a plugin or theme and choose
+**Update history…** for that entry. WP Catch records version changes it observes
+and successful ZIP downloads, including scheduled downloads. Dates are when
+WP Catch observed the change or saved the ZIP. History stays on your computer
+and includes events recorded after you update to this version.
+
 ## Background check status
 
 ```bash

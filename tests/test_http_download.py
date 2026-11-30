@@ -230,6 +230,33 @@ class HTTPDownloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.plugin(NAME, download_folder="relative/path")
 
+    def test_history_records_changes_and_transfers_without_duplicate_checks(self):
+        # Existing configurations have no history, and existing ZIPs may be rediscovered.
+        state = store.load()
+        self.assertNotIn("history", state)
+        self.assertEqual(worker.check(), (1, 0, 0))
+        self.assertEqual(worker.check(), (1, 0, 0))
+        session.sign_in("member", "fixture-password")
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        with store.lock():
+            state = store.load()
+            state["plugins"][0]["downloaded"] = ""
+            store.save(state)
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        self.server.version = "1.2.8"
+        with patch.object(worker, "notify"):
+            self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
+        history = store.load()["history"]
+        self.assertEqual([(entry["action"], entry["version"]) for entry in history], [
+            ("Version detected", "1.2.7.1"),
+            ("ZIP downloaded", "1.2.7.1"),
+            ("Version detected", "1.2.8"),
+            ("ZIP downloaded", "1.2.8"),
+        ])
+        self.assertTrue(all(store.listing_key(entry) == (SECTION, NAME) and entry["date"]
+                            for entry in history))
+        self.assertEqual(self.server.downloads, 2)
+
     def test_deleted_download_is_pending_and_can_be_fetched_again(self):
         session.sign_in("member", "fixture-password")
         key = (SECTION, NAME)
