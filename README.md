@@ -1,8 +1,7 @@
 # WP Catch
 
 A desktop watchlist and ZIP downloader for WordPress plugins and themes on GPLDL.
-The initial watchlist includes Elementor Pro, JetEngine, and JetSmartFilters.
-The watchlist supports the WordPress plugins, WordPress themes, and WooCommerce extensions catalogs.
+The watchlist supports the WordPress plugins and WordPress themes.
 
 ## Run on CachyOS
 
