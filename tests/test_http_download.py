@@ -122,7 +122,7 @@ class HTTPDownloadTests(unittest.TestCase):
         self.folder = root / "packages"
         self.session_file = root / "data" / "session.cookies"
         for target, value in (
-            ("wp_catch.catalog.CATALOGS", {section: base + "/catalog/" for section in (SECTION, catalog.THEME_SECTION)}),
+            ("wp_catch.catalog.CATALOGS", {section: base + "/catalog/" for section in (SECTION, catalog.THEME_SECTION, catalog.WOOCOMMERCE_SECTION)}),
             ("wp_catch.catalog.is_gpldl_url", local),
             ("wp_catch.session.is_gpldl_url", local),
             ("wp_catch.session.is_https_url", local),
@@ -217,6 +217,33 @@ class HTTPDownloadTests(unittest.TestCase):
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
         self.assertTrue(target.is_file())
         self.assertTrue((Path(state["theme_folder"]) / "fixture-1.2.8.zip").is_file())
+
+    def test_woocommerce_folder_can_be_changed_without_moving_older_zip(self):
+        session.sign_in("member", "fixture-password")
+        section = catalog.WOOCOMMERCE_SECTION
+        state = store.load()
+        entry = state["plugins"][0]
+        entry["section"] = section
+        store.save(state)
+        self.assertEqual(store.listing_root(state, entry), self.folder)
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        old_archive = self.folder / "fixture-1.2.7.1.zip"
+        self.assertTrue(old_archive.is_file())
+
+        state = store.load()
+        destination = self.folder.parent / "WooCommerce ZIPs"
+        store.set_download_root(state, section, str(destination))
+        store.save(state)
+        self.assertEqual(store.download_root(state, SECTION), self.folder)
+        self.assertEqual(worker.check(), (0, 0, 0))
+        self.assertEqual(store.downloaded_archive(state, state["plugins"][0]), old_archive)
+
+        self.server.version = "1.2.8"
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        self.assertTrue((destination / "fixture-1.2.8.zip").is_file())
+        self.assertTrue(old_archive.is_file())
+        entry = store.plugin(NAME, section=section, download_folder=str(self.folder))
+        self.assertEqual(store.listing_root(state, entry), self.folder)
 
     def test_single_listing_download_honors_folder_override(self):
         state = store.load()

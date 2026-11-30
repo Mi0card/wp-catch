@@ -9,10 +9,11 @@ from packaging.version import InvalidVersion, Version
 BASE = "https://gpldl.com"
 SIGN_IN = f"{BASE}/sign-in/"
 THEME_SECTION = "WordPress themes"
+WOOCOMMERCE_SECTION = "WooCommerce extensions"
 CATALOGS = {
     "WordPress plugins": f"{BASE}/repository/download-premium-wordpress-plugins/",
     THEME_SECTION: f"{BASE}/repository/download-premium-wordpress-themes/",
-    "WooCommerce extensions": f"{BASE}/repository/download-premium-woocommerce-extensions/",
+    WOOCOMMERCE_SECTION: f"{BASE}/repository/download-premium-woocommerce-extensions/",
 }
 LIMIT = 16 * 1024 * 1024
 USER_AGENT = "WP Catch/0.6 (desktop plugin watcher)"

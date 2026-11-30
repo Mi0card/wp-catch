@@ -39,9 +39,9 @@ session. Manual checks and downloads work independently of the timer.
 
 The watchlist starts empty on the first launch.
 
-1. Add a plugin or theme by selecting its GPLDL listing. Use **Check now** to
+1. Add a plugin or theme by selecting its GPLDL listing. Use **Check all** to
    see the latest versions published in GPLDL's catalog. To add several at once,
-   use **Import list…**, then paste names or load a text file. Enter one GPLDL
+   use **Import…**, then paste names or load a text file. Enter one GPLDL
    listing name or short product name per line. Use `Name | Subfolder` to group
    downloads and prefix comment lines with `#`. Review the matches before
    adding them. Duplicate, unmatched and ambiguous entries are shown separately.
@@ -52,10 +52,10 @@ The watchlist starts empty on the first launch.
 3. Click **Download pending** to try your first authenticated download. ZIPs are
    saved under `<download folder>/<optional subfolder>/<WordPress folder>-<version>.zip`.
    WP Catch detects the WordPress folder from the ZIP and checks the version in
-   the plugin header or the theme’s `style.css`. Use **Edit selected** to change a
-   listing, its optional download folder override, or its subfolder. An override
-   replaces the tab's download folder. The subfolder, if set, goes inside it.
-   The **Folder override** column shows a dot when an entry uses a custom
+   the plugin header or the theme’s `style.css`. Right-click a listing and choose
+   **Edit…** to change it, its optional download folder override, or its subfolder. An override
+   replaces the default download folder. The subfolder, if set, goes inside it.
+   The column headed by a folder with a redirect arrow shows a dot when an entry uses a custom
    location. Hover over the dot to see the path. Folder changes apply to future
    downloads. Existing ZIPs stay where they are, and WP Catch recognizes older
    downloads in plugin folders. Listings that show **Donate** instead of
@@ -63,9 +63,12 @@ The watchlist starts empty on the first launch.
    required**. If a saved ZIP is deleted, the entry becomes
    pending again. Right-click an entry to edit it, check it once, download the
    latest ZIP again, show its ZIP in the file manager, or remove the entry.
-   The **Plugins** tab includes WooCommerce extensions. Under **Settings**,
-   choose separate download folders for plugins and themes. The default themes
-   folder is `Themes` inside the existing download folder.
+   Use the **Catalog** filter to show **All**, **Plugins**, **Themes**, or
+   **WooCommerce**. **Check all** checks the whole watchlist regardless of the
+   filter. Under **Settings**, choose separate download folders for plugins,
+   themes, and WooCommerce extensions. WooCommerce extensions use the plugins
+   folder until you choose a separate location. The buttons below the list open
+   the corresponding download folders.
 4. On Linux with systemd, open **Settings → Scheduled checks**, choose an
    interval, and click **Enable / apply schedule**. Choose **Download new ZIPs
    after a scheduled check** to enable automatic downloads. Scheduled checks

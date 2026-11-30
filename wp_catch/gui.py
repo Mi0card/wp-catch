@@ -3,19 +3,20 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime
+from math import cos, pi, sin
 from pathlib import Path
 
 from packaging.version import Version
-from PySide6.QtCore import QByteArray, QEvent, QProcess, QSettings, QTimer, QUrl, Qt
-from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtCore import QByteArray, QEvent, QLineF, QPointF, QProcess, QRect, QRectF, QSettings, QSize, QTimer, QUrl, Qt
+from PySide6.QtGui import QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QGroupBox, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QSystemTrayIcon, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import store
-from .catalog import CATALOGS, THEME_SECTION
+from .catalog import CATALOGS, THEME_SECTION, WOOCOMMERCE_SECTION
 
 
 def process(parent, *args):
@@ -23,6 +24,46 @@ def process(parent, *args):
     job.setProgram(sys.executable)
     job.setArguments(["-m", "wp_catch", *args])
     return job
+
+
+def toolbar_icon(symbol, color):
+    pixmap = QPixmap(36, 36)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                        Qt.PenJoinStyle.RoundJoin))
+
+    strokes = {
+        "check": [((15.5, 3), (15.5, 7), (11.5, 7))],
+        "download": [((9, 2.5), (9, 11)), ((5.5, 7.5), (9, 11), (12.5, 7.5)),
+                     ((3, 12.5), (3, 15.5), (15, 15.5), (15, 12.5))],
+        "add": [((9, 3), (9, 15)), ((3, 9), (15, 9))],
+        "import": [((9, 4), (15, 4), (15, 14), (9, 14)),
+                   ((2.5, 9), (11.5, 9)), ((8.5, 6), (11.5, 9), (8.5, 12))],
+        "history": [((9, 5.5), (9, 9), (11.5, 10.5))],
+        "settings": [],
+        "folder-override": [((4.5, 7), (4.5, 3.5), (9, 3.5), (11, 5.5), (16, 5.5),
+                             (16, 14.5), (4.5, 14.5), (4.5, 13.5)),
+                            ((2, 8.5), (2, 10.75), (11.75, 10.75)),
+                            ((9, 8), (11.75, 10.75), (9, 13.5))],
+    }
+    for stroke in strokes[symbol]:
+        painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
+    if symbol == "check":
+        painter.drawArc(QRectF(2.5, 2.5, 13, 13), 37 * 16, 303 * 16)
+    elif symbol == "history":
+        painter.drawEllipse(QRectF(2.5, 2.5, 13, 13))
+    elif symbol == "settings":
+        painter.drawEllipse(QRectF(4.1, 4.1, 9.8, 9.8))
+        painter.drawEllipse(QRectF(7.1, 7.1, 3.8, 3.8))
+        for index in range(8):
+            angle = index * pi / 4
+            dx, dy = cos(angle), sin(angle)
+            painter.drawLine(QLineF(9 + 5 * dx, 9 + 5 * dy, 9 + 7 * dx, 9 + 7 * dy))
+    painter.end()
+    return QIcon(pixmap)
 
 
 class AddListing(QDialog):
@@ -41,7 +82,7 @@ class AddListing(QDialog):
         self.subfolder = QLineEdit()
         self.subfolder.setPlaceholderText("Optional, e.g. Crocoblock")
         self.download_folder = QLineEdit()
-        self.download_folder.setPlaceholderText("Optional, uses the tab folder when blank")
+        self.download_folder.setPlaceholderText("Optional, uses the catalog folder when blank")
         browse = QPushButton("Browse…")
         browse.clicked.connect(self.choose_download_folder)
         destination = QHBoxLayout()
@@ -128,29 +169,71 @@ class VersionItem(QTableWidgetItem):
         return self.order < other.order
 
 
+CATALOG_FILTERS = {
+    "All": None,
+    "Plugins": store.PLUGIN_SECTION,
+    "Themes": THEME_SECTION,
+    "WooCommerce": WOOCOMMERCE_SECTION,
+}
+CATALOG_LABELS = {section: name for name, section in CATALOG_FILTERS.items() if section}
+
+
+class WatchlistHeader(QHeaderView):
+    def __init__(self, folder_column, parent):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.folder_column = folder_column
+        self.folder_icon = toolbar_icon("folder-override", self.palette().color(QPalette.ColorRole.ButtonText))
+
+    def paintSection(self, painter, rect, logical_index):
+        super().paintSection(painter, rect, logical_index)
+        if logical_index == self.folder_column:
+            icon_rect = QRect(rect)
+            icon_rect.setSize(QSize(18, 18).boundedTo(rect.size()))
+            icon_rect.moveCenter(rect.center())
+            self.folder_icon.paint(painter, icon_rect)
+
+
 class WatchlistTable(QTableWidget):
-    FIELDS = ("name", "latest", "downloaded", "status", "subfolder", "download_folder")
+    FIELDS = ("name", "latest", "downloaded", "status", "subfolder", "download_folder", "section")
 
     def __init__(self, settings, settings_key):
         super().__init__(0, len(self.FIELDS))
         self.settings = settings
         self.settings_key = settings_key
-        self.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status", "Subfolder", "Folder override"])
+        header = WatchlistHeader(self.FIELDS.index("download_folder"), self)
+        self.setHorizontalHeader(header)
+        self.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status", "Subfolder", "", "Catalog"])
+        folder_header = self.horizontalHeaderItem(header.folder_column)
+        folder_header.setData(Qt.ItemDataRole.AccessibleTextRole, "Download folder override")
+        folder_header.setToolTip("A dot means this entry uses a custom download folder instead of its catalog folder.")
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setAlternatingRowColors(True)
         self.verticalHeader().hide()
-        header = self.horizontalHeader()
+        self.empty_hint = QLabel(self.viewport())
+        self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        empty_layout = QVBoxLayout(self.viewport())
+        empty_layout.addWidget(self.empty_hint)
+        header.setSectionsClickable(True)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for column, width in enumerate((350, 110, 105, 220, 125, 80)):
+        for column, width in enumerate((310, 110, 105, 230, 120, 48, 105)):
             self.setColumnWidth(column, width)
         header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
         state = settings.value(settings_key)
         if isinstance(state, QByteArray):
             header.restoreState(state)
-        if not settings.contains(f"{settings_key}-indicator"):
-            self.setColumnWidth(5, 80)
+        else:
+            legacy_state = settings.value("plugins-header")
+            if isinstance(legacy_state, QByteArray):
+                # A saved header layout belongs to its original number of columns.
+                legacy_table = QTableWidget(0, header.folder_column + 1)
+                legacy_header = legacy_table.horizontalHeader()
+                if legacy_header.restoreState(legacy_state):
+                    for column in range(header.folder_column):
+                        self.setColumnWidth(column, legacy_table.columnWidth(column))
+                    header.setSortIndicator(legacy_header.sortIndicatorSection(), legacy_header.sortIndicatorOrder())
         self.setSortingEnabled(True)
 
     def selected_key(self):
@@ -159,15 +242,20 @@ class WatchlistTable(QTableWidget):
             return None
         return tuple(item.data(Qt.ItemDataRole.UserRole))
 
-    def populate(self, rows):
+    def populate(self, rows, *, filtered=False):
         selected = self.selected_key()
         self.setSortingEnabled(False)
         self.clearContents()
         self.setRowCount(len(rows))
+        self.empty_hint.setText("No entries in this catalog." if filtered
+                                else "Add a plugin or theme, or import a list.")
+        self.empty_hint.setVisible(not rows)
         for index, row in enumerate(rows):
             for column, key in enumerate(self.FIELDS):
                 value = row.get(key, "")
-                if key == "download_folder":
+                if key == "section":
+                    item = QTableWidgetItem(CATALOG_LABELS.get(value, value))
+                elif key == "download_folder":
                     item = QTableWidgetItem("●" if value else "")
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 else:
@@ -186,7 +274,6 @@ class WatchlistTable(QTableWidget):
 
     def save_layout(self):
         self.settings.setValue(self.settings_key, self.horizontalHeader().saveState())
-        self.settings.setValue(f"{self.settings_key}-indicator", True)
 
 
 class Window(QWidget):
@@ -201,47 +288,58 @@ class Window(QWidget):
         geometry = self.settings.value("window-geometry")
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
-        self.tabs = QTabWidget()
-        self.plugins_table = WatchlistTable(self.settings, "plugins-header")
-        self.themes_table = WatchlistTable(self.settings, "themes-header")
-        self.tabs.addTab(self.plugins_table, "Plugins")
-        self.tabs.addTab(self.themes_table, "Themes")
-        for table in (self.plugins_table, self.themes_table):
-            table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            table.customContextMenuRequested.connect(lambda point, table=table: self.listing_menu(table, point))
+        self.watchlist = WatchlistTable(self.settings, "watchlist-header")
+        self.watchlist.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.watchlist.customContextMenuRequested.connect(self.listing_menu)
 
         layout = QVBoxLayout(self)
         controls = QHBoxLayout()
+        controls.setSpacing(8)
         self.actions = []
-        for label, callback in (
-            ("Check now", lambda: self.launch("--check", "Checking GPLDL…")),
-            ("Download pending", lambda: self.launch("--download", "Checking and downloading…")),
-            ("Add plugin or theme", self.add),
-            ("Import list…", self.import_list),
-            ("Edit selected", self.edit),
-            ("Remove selected", self.remove),
+        for label, icon, callback in (
+            ("Check all", "check", lambda: self.launch("--check", "Checking GPLDL…")),
+            ("Download pending", "download", lambda: self.launch("--download", "Checking and downloading…")),
+            ("Add…", "add", self.add),
+            ("Import…", "import", self.import_list),
+            ("History…", "history", lambda: self.show_history()),
+            ("Settings…", "settings", self.open_settings),
         ):
+            if icon == "history":
+                controls.addStretch()
             button = QPushButton(label)
+            role = QPalette.ColorRole.Highlight if icon == "check" else QPalette.ColorRole.ButtonText
+            button.setIcon(toolbar_icon(icon, self.palette().color(role)))
+            button.setIconSize(QSize(18, 18))
+            button.setMinimumHeight(32)
             button.clicked.connect(callback)
             controls.addWidget(button)
-            self.actions.append(button)
-        controls.addStretch()
-        history = QPushButton("History…")
-        history.clicked.connect(lambda: self.show_history())
-        controls.addWidget(history)
-        settings = QPushButton("Settings…")
-        settings.clicked.connect(self.open_settings)
-        controls.addWidget(settings)
+            if icon in {"check", "download", "add", "import"}:
+                self.actions.append(button)
         layout.addLayout(controls)
-        layout.addWidget(self.tabs)
+        filter_controls = QHBoxLayout()
+        catalog_label = QLabel("Catalog")
+        self.catalog_filter = QComboBox()
+        for label, section in CATALOG_FILTERS.items():
+            self.catalog_filter.addItem(label, section)
+        catalog_label.setBuddy(self.catalog_filter)
+        filter_controls.addWidget(catalog_label)
+        filter_controls.addWidget(self.catalog_filter)
+        filter_controls.addStretch()
+        layout.addLayout(filter_controls)
+        layout.addWidget(self.watchlist)
 
         folder_controls = QHBoxLayout()
         self.folder_label = QLabel()
         self.folder_label.setTextFormat(Qt.TextFormat.PlainText)
-        open_folder = QPushButton("Open folder")
-        open_folder.clicked.connect(self.open_folder)
-        folder_controls.addWidget(self.folder_label, 1)
-        folder_controls.addWidget(open_folder)
+        self.folder_buttons = {}
+        folder_controls.addWidget(self.folder_label)
+        folder_controls.addStretch()
+        for section, label in CATALOG_LABELS.items():
+            name = label if section == WOOCOMMERCE_SECTION else label.lower()
+            button = QPushButton(f"Open {name} folder")
+            button.clicked.connect(lambda checked=False, section=section: self.open_folder(section))
+            self.folder_buttons[section] = button
+            folder_controls.addWidget(button)
         layout.addLayout(folder_controls)
 
         self.systemctl = shutil.which("systemctl") if sys.platform.startswith("linux") else None
@@ -251,7 +349,7 @@ class Window(QWidget):
         self.timer_poller = QTimer(self)
         self.timer_poller.timeout.connect(self.refresh_timer_status)
         self.settings_dialog = self.build_settings()
-        self.tabs.currentChanged.connect(self.update_folder_label)
+        self.catalog_filter.currentIndexChanged.connect(self.update_watchlist)
         self.account_query = process(self, "--account-status")
         self.account_query.finished.connect(self.account_status_received)
         self.account_query.errorOccurred.connect(self.account_status_error)
@@ -284,18 +382,18 @@ class Window(QWidget):
         downloads = QGroupBox("Downloads")
         folders = QFormLayout(downloads)
         self.folder_paths = {}
-        for theme, label in ((False, "Plugins folder"), (True, "Themes folder")):
+        for section, label in CATALOG_LABELS.items():
             row = QHBoxLayout()
             path = QLabel()
             path.setTextFormat(Qt.TextFormat.PlainText)
             path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            self.folder_paths[theme] = path
+            self.folder_paths[section] = path
             row.addWidget(path, 1)
             choose = QPushButton("Choose folder…")
-            choose.clicked.connect(lambda checked=False, theme=theme: self.choose_folder(theme))
+            choose.clicked.connect(lambda checked=False, section=section: self.choose_folder(section))
             self.actions.append(choose)
             row.addWidget(choose)
-            folders.addRow(label, row)
+            folders.addRow(f"{label} folder", row)
         sign_in = QPushButton("Sign in to GPLDL")
         sign_in.clicked.connect(self.sign_in)
         self.actions.append(sign_in)
@@ -449,14 +547,9 @@ class Window(QWidget):
         if state == self.snapshot:
             return
         self.snapshot = state
-        plugins, themes = [], []
-        for row in state["plugins"]:
-            (themes if row["section"] == THEME_SECTION else plugins).append(row)
-        self.plugins_table.populate(plugins)
-        self.themes_table.populate(themes)
-        self.update_folder_label()
-        for theme, label in self.folder_paths.items():
-            label.setText(str(store.download_root(state, theme=theme)))
+        self.update_watchlist()
+        for section, label in self.folder_paths.items():
+            label.setText(str(store.download_root(state, section)))
         for checkbox, checked in (
             (self.automatic, state["auto_download"]),
             (self.minimize_option, state.get("minimize_to_tray", True)),
@@ -496,7 +589,7 @@ class Window(QWidget):
         self.edit_listing()
 
     def selected_listing(self):
-        key = self.tabs.currentWidget().selected_key()
+        key = self.watchlist.selected_key()
         if key and self.snapshot:
             for row in self.snapshot["plugins"]:
                 if store.listing_key(row) == key:
@@ -504,13 +597,8 @@ class Window(QWidget):
         self.message.setText("Select a listing first.")
         return None
 
-    def edit(self):
-        entry = self.selected_listing()
-        if entry:
-            self.edit_listing(entry)
-
     def edit_listing(self, previous=None):
-        section = THEME_SECTION if self.on_themes_tab() else store.PLUGIN_SECTION
+        section = self.catalog_filter.currentData() or store.PLUGIN_SECTION
         dialog = AddListing(self, previous, section)
         if not dialog.exec():
             return
@@ -541,7 +629,8 @@ class Window(QWidget):
 
         self.apply(update)
 
-    def listing_menu(self, table, point):
+    def listing_menu(self, point):
+        table = self.watchlist
         item = table.itemAt(point)
         if self.job or item is None:
             return
@@ -642,11 +731,6 @@ class Window(QWidget):
                 pass
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
-    def remove(self):
-        entry = self.selected_listing()
-        if entry:
-            self.remove_listing(entry)
-
     def remove_listing(self, entry):
         confirm = QMessageBox(self)
         confirm.setWindowTitle("Remove listing")
@@ -745,40 +829,35 @@ class Window(QWidget):
             self.message.clear()
         dialog.deleteLater()
 
-    def on_themes_tab(self):
-        return self.tabs.currentWidget() is self.themes_table
+    def update_watchlist(self):
+        if not self.snapshot:
+            return
+        section = self.catalog_filter.currentData()
+        all_rows = self.snapshot["plugins"]
+        rows = [row for row in all_rows if section is None or row["section"] == section]
+        self.watchlist.populate(rows, filtered=bool(section and all_rows))
+        for catalog, button in self.folder_buttons.items():
+            root = store.download_root(self.snapshot, catalog)
+            button.setToolTip(str(root))
+            button.setVisible(section is None or section == catalog)
+        self.folder_label.setVisible(section is not None)
+        if section is not None:
+            root = store.download_root(self.snapshot, section)
+            self.folder_label.setText(f"{CATALOG_LABELS[section]} folder · {root}")
 
-    def update_folder_label(self):
-        if self.snapshot:
-            theme = self.on_themes_tab()
-            root = store.download_root(self.snapshot, theme=theme)
-            self.folder_label.setText(f"{'Themes' if theme else 'Plugins'} folder · {root}")
-
-    def choose_folder(self, theme):
+    def choose_folder(self, section):
         if self.snapshot is None:
             return
-        root = store.download_root(self.snapshot, theme=theme)
-        label = "themes" if theme else "plugins"
+        root = store.download_root(self.snapshot, section)
+        label = CATALOG_LABELS[section]
         folder = QFileDialog.getExistingDirectory(self, f"Choose {label} download folder", str(root))
-        if not folder or Path(folder) == root:
-            return
+        if folder:
+            self.apply(lambda state: store.set_download_root(state, section, folder))
 
-        def change_folder(state):
-            for row in state["plugins"]:
-                if row["downloaded"]:
-                    row.setdefault("downloaded_root", str(store.listing_root(state, row, previous=True)))
-            if theme:
-                state["theme_folder"] = folder
-            else:
-                state.setdefault("theme_folder", str(store.download_root(state, theme=True)))
-                state["folder"] = folder
-
-        self.apply(change_folder)
-
-    def open_folder(self):
+    def open_folder(self, section):
         if self.snapshot:
             try:
-                folder = store.download_root(self.snapshot, theme=self.on_themes_tab())
+                folder = store.download_root(self.snapshot, section)
                 folder.mkdir(parents=True, exist_ok=True)
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
             except OSError as exc:
@@ -868,8 +947,7 @@ class Window(QWidget):
             event.ignore()
         else:
             self.settings.setValue("window-geometry", self.saveGeometry())
-            self.plugins_table.save_layout()
-            self.themes_table.save_layout()
+            self.watchlist.save_layout()
             self.settings.sync()
             self.poller.stop()
             self.timer_poller.stop()

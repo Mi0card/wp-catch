@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile
 
 from packaging.version import Version
 
-from .catalog import THEME_SECTION
+from .catalog import THEME_SECTION, WOOCOMMERCE_SECTION
 
 if os.name == "nt":
     import msvcrt
@@ -22,6 +22,11 @@ else:
 
 STATE = CONFIG / "watchlist.json"
 PLUGIN_SECTION = "WordPress plugins"
+DOWNLOAD_FOLDER_KEYS = {
+    PLUGIN_SECTION: "folder",
+    THEME_SECTION: "theme_folder",
+    WOOCOMMERCE_SECTION: "woocommerce_folder",
+}
 SCHEDULE_INTERVALS = (1, 2, 3, 4, 6, 8, 12, 24)
 
 
@@ -57,18 +62,26 @@ def listing_key(row):
     return row["section"], row["name"]
 
 
-def download_root(state, *, theme=False):
+def download_root(state, section):
     plugins = Path(state["folder"]).expanduser()
-    if theme:
-        return Path(state.get("theme_folder") or plugins / "Themes").expanduser()
-    return plugins
+    fallback = plugins / "Themes" if section == THEME_SECTION else plugins
+    return Path(state.get(DOWNLOAD_FOLDER_KEYS[section]) or fallback).expanduser()
 
 
 def listing_root(state, row, *, previous=False):
     if previous:
         return Path(row.get("downloaded_root", state["folder"])).expanduser()
     override = row.get("download_folder")
-    return Path(override) if override else download_root(state, theme=row["section"] == THEME_SECTION)
+    return Path(override) if override else download_root(state, row["section"])
+
+
+def set_download_root(state, section, folder):
+    for row in state["plugins"]:
+        if row["downloaded"]:
+            row.setdefault("downloaded_root", str(listing_root(state, row, previous=True)))
+    if section == PLUGIN_SECTION:
+        state.setdefault("theme_folder", str(download_root(state, THEME_SECTION)))
+    state[DOWNLOAD_FOLDER_KEYS[section]] = folder
 
 
 def archive_group(root, row, *, previous=False):
