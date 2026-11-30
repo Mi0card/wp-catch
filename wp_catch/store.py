@@ -122,11 +122,7 @@ def load():
         "folder": str(Path.home() / "Downloads" / "WP Catch"),
         "auto_download": False,
         "last_check": "",
-        "plugins": [
-            plugin("Elementor - Elementor Pro Pagebuilder WordPress Plugin", "elementor-pro"),
-            plugin("Crocoblock - JetEngine Elementor WordPress Plugin", "jet-engine"),
-            plugin("Crocoblock - JetSmartFilters Elementor WordPress Plugin", "jet-smart-filters"),
-        ],
+        "plugins": [],
     }
 
 

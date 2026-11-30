@@ -1,22 +1,46 @@
 # WP Catch
 
 A desktop watchlist and ZIP downloader for WordPress plugins and themes on GPLDL.
-The watchlist supports the WordPress plugins and WordPress themes.
+The watchlist supports WordPress plugins, themes, and WooCommerce extensions.
 
-## Run on CachyOS
+WP Catch is an independent client for GPLDL. Plugin and theme ZIPs are downloaded
+to your computer, and the repository contains the application source.
 
-Install the system dependencies, then run the app from this directory. Use
-`libnotify` for optional desktop notifications for scheduled downloads.
+## Run on Linux
+
+Use Python 3.11 or newer and a graphical desktop supported by PySide6.
+Install Git and Python with `venv` and `pip` using your distribution's package manager.
+
+| Distribution | Install the prerequisites |
+| --- | --- |
+| Arch Linux / CachyOS | `sudo pacman -S --needed git python python-pip` |
+| Debian 12+ / Ubuntu 24.04+ | `sudo apt install git python3 python3-venv python3-pip` |
+| Fedora | `sudo dnf install git python3 python3-pip` |
+
+Then clone the repository, install the app, and launch it:
 
 ```bash
-sudo pacman -S --needed python python-pip libnotify
-python -m venv .venv
+git clone https://github.com/Mi0card/wp-catch.git
+cd wp-catch
+python3 -m venv .venv
 .venv/bin/python -m pip install .
 ./start.sh
 ```
 
-1. Use **Check now** to see the latest versions published in GPLDL's catalog.
-   Add a plugin or theme by selecting its GPLDL listing. To add several at once,
+If Qt reports a missing XCB cursor library, install `libxcb-cursor0` on Debian
+or Ubuntu, or `xcb-util-cursor` on Arch or Fedora. See the
+[Qt Linux requirements](https://doc.qt.io/qt-6/linux-requirements.html).
+
+For optional desktop notifications, install `libnotify` on Arch or Fedora, or
+`libnotify-bin` on Debian or Ubuntu. Scheduled checks require a systemd user
+session. Manual checks and downloads work independently of the timer.
+
+## Using WP Catch
+
+The watchlist starts empty on the first launch.
+
+1. Add a plugin or theme by selecting its GPLDL listing. Use **Check now** to
+   see the latest versions published in GPLDL's catalog. To add several at once,
    use **Import list…**, then paste names or load a text file. Enter one GPLDL
    listing name or short product name per line. Use `Name | Subfolder` to group
    downloads and prefix comment lines with `#`. Review the matches before
@@ -104,3 +128,8 @@ journalctl --user -u wp-catch.service -n 30
 
 The watchlist is stored under `${XDG_CONFIG_HOME:-~/.config}/wp-catch/`, and the
 GPLDL session under `${XDG_DATA_HOME:-~/.local/share}/wp-catch/`.
+
+## License
+
+WP Catch is available under the [MIT License](LICENSE). Downloaded packages
+retain their own licenses.

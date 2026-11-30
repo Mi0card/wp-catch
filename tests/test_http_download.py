@@ -143,6 +143,13 @@ class HTTPDownloadTests(unittest.TestCase):
             "last_check": "",
         })
 
+    def test_new_watchlist_is_empty_and_saved_entries_are_loaded(self):
+        existing = store.load()
+        with patch.object(store, "STATE", store.CONFIG / "new-watchlist.json"):
+            self.assertEqual(store.load()["plugins"], [])
+        self.assertEqual(store.load()["plugins"], existing["plugins"])
+        self.assertTrue(existing["plugins"])
+
     def test_persisted_session_downloads_once_and_retains_previous_zip(self):
         session.sign_in("member", "fixture-password")
         if os.name != "nt":
