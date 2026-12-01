@@ -3,12 +3,13 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
 from math import cos, pi, sin
 from pathlib import Path
 
 from packaging.version import Version
 from PySide6.QtCore import QByteArray, QEvent, QLineF, QPointF, QProcess, QRect, QRectF, QSettings, QSize, QTimer, QUrl, Qt
-from PySide6.QtGui import QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QGroupBox, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
@@ -44,6 +45,7 @@ def toolbar_icon(symbol, color):
                    ((2.5, 9), (11.5, 9)), ((8.5, 6), (11.5, 9), (8.5, 12))],
         "history": [((9, 5.5), (9, 9), (11.5, 10.5))],
         "settings": [],
+        "info": [((9, 8.5), (9, 12.5))],
         "folder-override": [((4.5, 7), (4.5, 3.5), (9, 3.5), (11, 5.5), (16, 5.5),
                              (16, 14.5), (4.5, 14.5), (4.5, 13.5)),
                             ((2, 8.5), (2, 10.75), (11.75, 10.75)),
@@ -55,6 +57,9 @@ def toolbar_icon(symbol, color):
         painter.drawArc(QRectF(2.5, 2.5, 13, 13), 37 * 16, 303 * 16)
     elif symbol == "history":
         painter.drawEllipse(QRectF(2.5, 2.5, 13, 13))
+    elif symbol == "info":
+        painter.drawEllipse(QRectF(2.5, 2.5, 13, 13))
+        painter.drawPoint(QPointF(9, 5.75))
     elif symbol == "settings":
         painter.drawEllipse(QRectF(4.1, 4.1, 9.8, 9.8))
         painter.drawEllipse(QRectF(7.1, 7.1, 3.8, 3.8))
@@ -250,7 +255,14 @@ class WatchlistTable(QTableWidget):
         self.empty_hint.setText("No entries in this catalog." if filtered
                                 else "Add a plugin or theme, or import a list.")
         self.empty_hint.setVisible(not rows)
+        base = self.palette().color(QPalette.ColorRole.Base)
+        amber = QColor("#ffab00")
+        pending_background = QColor(*(
+            round(base_channel * 0.81 + amber_channel * 0.19)
+            for base_channel, amber_channel in zip(base.getRgb()[:3], amber.getRgb()[:3])
+        ))
         for index, row in enumerate(rows):
+            pending = row.get("status") == "Download pending"
             for column, key in enumerate(self.FIELDS):
                 value = row.get(key, "")
                 if key == "section":
@@ -261,6 +273,8 @@ class WatchlistTable(QTableWidget):
                 else:
                     item = VersionItem(value) if column in (1, 2) else QTableWidgetItem(value or "—")
                 item.setToolTip(value)
+                if pending:
+                    item.setBackground(pending_background)
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, store.listing_key(row))
                 self.setItem(index, column, item)
@@ -293,6 +307,8 @@ class Window(QWidget):
         self.watchlist.customContextMenuRequested.connect(self.listing_menu)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(0)
         controls = QHBoxLayout()
         controls.setSpacing(8)
         self.actions = []
@@ -315,8 +331,17 @@ class Window(QWidget):
             controls.addWidget(button)
             if icon in {"check", "download", "add", "import"}:
                 self.actions.append(button)
+        about = QPushButton(toolbar_icon("info", self.palette().color(QPalette.ColorRole.ButtonText)), "")
+        about.setIconSize(QSize(18, 18))
+        about.setFixedSize(32, 32)
+        about.setAccessibleName("About WP Catch")
+        about.setToolTip(about.accessibleName())
+        about.clicked.connect(self.show_about)
+        controls.addWidget(about)
         layout.addLayout(controls)
+        layout.addSpacing(12)
         filter_controls = QHBoxLayout()
+        filter_controls.setSpacing(8)
         catalog_label = QLabel("Catalog")
         self.catalog_filter = QComboBox()
         for label, section in CATALOG_FILTERS.items():
@@ -326,13 +351,15 @@ class Window(QWidget):
         filter_controls.addWidget(self.catalog_filter)
         filter_controls.addStretch()
         layout.addLayout(filter_controls)
-        layout.addWidget(self.watchlist)
+        layout.addSpacing(10)
+        layout.addWidget(self.watchlist, 1)
+        layout.addSpacing(12)
 
         folder_controls = QHBoxLayout()
-        self.folder_label = QLabel()
-        self.folder_label.setTextFormat(Qt.TextFormat.PlainText)
+        folder_controls.setSpacing(8)
+        self.summary = QLabel()
         self.folder_buttons = {}
-        folder_controls.addWidget(self.folder_label)
+        folder_controls.addWidget(self.summary)
         folder_controls.addStretch()
         for section, label in CATALOG_LABELS.items():
             name = label if section == WOOCOMMERCE_SECTION else label.lower()
@@ -356,10 +383,11 @@ class Window(QWidget):
         if self.systemctl:
             self.timer_poller.start(15_000)
             self.refresh_timer_status()
-        self.summary = QLabel()
         self.message = QLabel()
         self.message.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.summary)
+        self.message.setWordWrap(True)
+        self.message.setContentsMargins(0, 6, 0, 0)
+        self.message.hide()
         layout.addWidget(self.message)
         self.poller = QTimer(self)
         self.poller.timeout.connect(self.refresh)
@@ -373,6 +401,10 @@ class Window(QWidget):
         self.tray.setContextMenu(self.tray_menu)
         self.tray.activated.connect(self.tray_activated)
         self.refresh()
+
+    def show_message(self, message=""):
+        self.message.setText(message)
+        self.message.setVisible(bool(message))
 
     def build_settings(self):
         dialog = QDialog(self)
@@ -452,6 +484,30 @@ class Window(QWidget):
     def open_settings(self):
         self.refresh_account_status()
         self.settings_dialog.open()
+
+    def show_about(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("About WP Catch")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        layout = QVBoxLayout(dialog)
+        try:
+            version_text = f"Version {version('wp-catch')}"
+        except PackageNotFoundError:
+            version_text = "Development build"
+        layout.addWidget(QLabel(f"WP Catch · {version_text}"))
+        layout.addWidget(QLabel(
+            "Watch WordPress plugins, themes, and WooCommerce\n"
+            "extensions on GPLDL and download their ZIP archives."
+        ))
+        repository = QLabel('<a href="https://github.com/Mi0card/wp-catch">WP Catch on GitHub</a>')
+        repository.setTextFormat(Qt.TextFormat.RichText)
+        repository.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        repository.setOpenExternalLinks(True)
+        layout.addWidget(repository)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.open()
 
     def refresh_account_status(self):
         if self.account_query.state() == QProcess.ProcessState.NotRunning:
@@ -542,7 +598,7 @@ class Window(QWidget):
             for row in state["plugins"]:
                 store.reconcile_download(state, row)
         except (ValueError, OSError) as exc:
-            self.message.setText(f"Could not load watchlist · {exc}")
+            self.show_message(f"Could not load watchlist · {exc}")
             return
         if state == self.snapshot:
             return
@@ -577,9 +633,9 @@ class Window(QWidget):
                 store.save(state)
         except (RuntimeError, ValueError, OSError) as exc:
             self.snapshot = None
-            self.message.setText(str(exc))
+            self.show_message(str(exc))
         else:
-            self.message.clear()
+            self.show_message()
             self.refresh()
             return True
         self.refresh()
@@ -594,7 +650,7 @@ class Window(QWidget):
             for row in self.snapshot["plugins"]:
                 if store.listing_key(row) == key:
                     return row
-        self.message.setText("Select a listing first.")
+        self.show_message("Select a listing first.")
         return None
 
     def edit_listing(self, previous=None):
@@ -668,7 +724,7 @@ class Window(QWidget):
         try:
             events = store.load().get("history", [])
         except (OSError, ValueError) as exc:
-            self.message.setText(f"Could not load update history · {exc}")
+            self.show_message(f"Could not load update history · {exc}")
             return
 
         dialog = QDialog(self)
@@ -710,7 +766,7 @@ class Window(QWidget):
         path = store.downloaded_archive(self.snapshot, entry)
         if path is None:
             self.refresh()
-            self.message.setText("The ZIP is no longer on disk.")
+            self.show_message("The ZIP is no longer on disk.")
             return
         if sys.platform == "win32":
             started, _ = QProcess.startDetached("explorer.exe", [f"/select,{path}"])
@@ -824,9 +880,9 @@ class Window(QWidget):
                 count = len(rows)
 
             if self.apply(insert):
-                self.message.setText(f"Added {count} entries.")
+                self.show_message(f"Added {count} entries.")
         else:
-            self.message.clear()
+            self.show_message()
         dialog.deleteLater()
 
     def update_watchlist(self):
@@ -840,10 +896,6 @@ class Window(QWidget):
             root = store.download_root(self.snapshot, catalog)
             button.setToolTip(str(root))
             button.setVisible(section is None or section == catalog)
-        self.folder_label.setVisible(section is not None)
-        if section is not None:
-            root = store.download_root(self.snapshot, section)
-            self.folder_label.setText(f"{CATALOG_LABELS[section]} folder · {root}")
 
     def choose_folder(self, section):
         if self.snapshot is None:
@@ -861,7 +913,7 @@ class Window(QWidget):
                 folder.mkdir(parents=True, exist_ok=True)
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
             except OSError as exc:
-                self.message.setText(str(exc))
+                self.show_message(str(exc))
 
     def save_option(self, key, value):
         self.apply(lambda state: state.update({key: value}))
@@ -897,7 +949,7 @@ class Window(QWidget):
     def launch(self, arg, label, payload=None, callback=None, *, arguments=()):
         if self.job:
             return
-        self.message.setText(label)
+        self.show_message(label)
         job = self.job = process(self, arg, *arguments)
         job.finished.connect(lambda code: self.finished(code, callback))
         job.errorOccurred.connect(self.job_error)
@@ -917,14 +969,14 @@ class Window(QWidget):
         if error == QProcess.ProcessError.FailedToStart:
             detail = self.job.errorString()
             self.finished(1)
-            self.message.setText(detail)
+            self.show_message(detail)
 
     def finished(self, code, callback=None):
         job, self.job = self.job, None
         error = bytes(job.readAllStandardError()).decode(errors="replace").strip()
         output = bytes(job.readAllStandardOutput()).decode(errors="replace").strip()
         if code or callback is None:
-            self.message.setText((error or output or "Command failed.") if code else output or "Done.")
+            self.show_message((error or output or "Command failed.") if code else output or "Done.")
         job.deleteLater()
         for action in self.actions:
             action.setEnabled(True)
