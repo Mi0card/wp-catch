@@ -109,6 +109,10 @@ session in `%LOCALAPPDATA%\WP Catch`.
 Run `./start.sh` from the checkout, or run it by absolute path from elsewhere.
 It launches the app from the checkout's existing `.venv`.
 
+Open **Settings → Appearance → Theme** to choose **System**, **Light**, or
+**Dark**. The change applies immediately and is saved between launches. **System**
+uses the appearance provided by your desktop and is the default.
+
 Open **Settings → System tray** to control **Minimize to tray** and **Close to
 tray** separately. Minimize to tray is on by default. Click the tray icon or
 choose **Open WP Catch** to restore the window, and choose **Quit** to exit.

@@ -20,6 +20,32 @@ from . import store
 from .catalog import CATALOGS, THEME_SECTION, WOOCOMMERCE_SECTION
 
 
+THEME_SCHEMES = {
+    "System": Qt.ColorScheme.Unknown,
+    "Light": Qt.ColorScheme.Light,
+    "Dark": Qt.ColorScheme.Dark,
+}
+
+
+def theme_palette(*, dark):
+    role = QPalette.ColorRole
+    palette = QPalette(QColor("#35383e"), QColor("#2b2e34")) if dark else QPalette(QColor("#efefef"))
+    for color_role, light, dark_color in (
+        (role.Base, "#ffffff", "#202228"),
+        (role.AlternateBase, "#f5f6f7", "#272a30"),
+        (role.Highlight, "#2168a0", "#316d9e"),
+        (role.Accent, "#2168a0", "#316d9e"),
+        (role.HighlightedText, "#ffffff", "#ffffff"),
+        (role.Link, "#15598e", "#8ac6ff"),
+        (role.LinkVisited, "#6e3ba4", "#d8b8ff"),
+        (role.ToolTipBase, "#fffae5", "#34373e"),
+        (role.ToolTipText, "#202228", "#ffffff"),
+        (role.PlaceholderText, "#61656b", "#adb3bd"),
+    ):
+        palette.setColor(color_role, QColor(dark_color if dark else light))
+    return palette
+
+
 def process(parent, *args):
     job = QProcess(parent)
     job.setProgram(sys.executable)
@@ -187,7 +213,16 @@ class WatchlistHeader(QHeaderView):
     def __init__(self, folder_column, parent):
         super().__init__(Qt.Orientation.Horizontal, parent)
         self.folder_column = folder_column
+        self.update_folder_icon()
+
+    def update_folder_icon(self):
         self.folder_icon = toolbar_icon("folder-override", self.palette().color(QPalette.ColorRole.ButtonText))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self.update_folder_icon()
+            self.viewport().update()
 
     def paintSection(self, painter, rect, logical_index):
         super().paintSection(painter, rect, logical_index)
@@ -247,6 +282,25 @@ class WatchlistTable(QTableWidget):
             return None
         return tuple(item.data(Qt.ItemDataRole.UserRole))
 
+    def pending_background(self):
+        base = self.palette().color(QPalette.ColorRole.Base)
+        amber = QColor("#ffab00")
+        return QColor(*(
+            round(base_channel * 0.81 + amber_channel * 0.19)
+            for base_channel, amber_channel in zip(base.getRgb()[:3], amber.getRgb()[:3])
+        ))
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            background = self.pending_background()
+            status_column = self.FIELDS.index("status")
+            for row in range(self.rowCount()):
+                status = self.item(row, status_column)
+                if status is not None and status.text() == "Download pending":
+                    for column in range(self.columnCount()):
+                        self.item(row, column).setBackground(background)
+
     def populate(self, rows, *, filtered=False):
         selected = self.selected_key()
         self.setSortingEnabled(False)
@@ -255,12 +309,7 @@ class WatchlistTable(QTableWidget):
         self.empty_hint.setText("No entries in this catalog." if filtered
                                 else "Add a plugin or theme, or import a list.")
         self.empty_hint.setVisible(not rows)
-        base = self.palette().color(QPalette.ColorRole.Base)
-        amber = QColor("#ffab00")
-        pending_background = QColor(*(
-            round(base_channel * 0.81 + amber_channel * 0.19)
-            for base_channel, amber_channel in zip(base.getRgb()[:3], amber.getRgb()[:3])
-        ))
+        pending_background = self.pending_background()
         for index, row in enumerate(rows):
             pending = row.get("status") == "Download pending"
             for column, key in enumerate(self.FIELDS):
@@ -299,6 +348,12 @@ class Window(QWidget):
         self.snapshot = None
         self.quitting = False
         self.settings = QSettings("WP Catch", "WP Catch")
+        self.toolbar_buttons = {}
+        self.system_style = QApplication.style().name()
+        theme = self.settings.value("theme", "System", type=str)
+        self.theme = theme if theme in THEME_SCHEMES else "System"
+        if self.theme != "System":
+            self.apply_theme(self.theme)
         geometry = self.settings.value("window-geometry")
         if isinstance(geometry, QByteArray):
             self.restoreGeometry(geometry)
@@ -323,21 +378,22 @@ class Window(QWidget):
             if icon == "history":
                 controls.addStretch()
             button = QPushButton(label)
-            role = QPalette.ColorRole.Highlight if icon == "check" else QPalette.ColorRole.ButtonText
-            button.setIcon(toolbar_icon(icon, self.palette().color(role)))
+            self.toolbar_buttons[button] = icon
             button.setIconSize(QSize(18, 18))
             button.setMinimumHeight(32)
             button.clicked.connect(callback)
             controls.addWidget(button)
             if icon in {"check", "download", "add", "import"}:
                 self.actions.append(button)
-        about = QPushButton(toolbar_icon("info", self.palette().color(QPalette.ColorRole.ButtonText)), "")
+        about = QPushButton()
+        self.toolbar_buttons[about] = "info"
         about.setIconSize(QSize(18, 18))
         about.setFixedSize(32, 32)
         about.setAccessibleName("About WP Catch")
         about.setToolTip(about.accessibleName())
         about.clicked.connect(self.show_about)
         controls.addWidget(about)
+        self.update_toolbar_icons()
         layout.addLayout(controls)
         layout.addSpacing(12)
         filter_controls = QHBoxLayout()
@@ -411,6 +467,17 @@ class Window(QWidget):
         dialog.setWindowTitle("WP Catch Settings")
         dialog.resize(680, 430)
         layout = QVBoxLayout(dialog)
+        appearance = QGroupBox("Appearance")
+        appearance_layout = QFormLayout(appearance)
+        appearance_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        theme_picker = QComboBox(appearance)
+        theme_picker.addItems(THEME_SCHEMES)
+        theme_picker.setCurrentText(self.theme)
+        theme_picker.setMinimumWidth(144)
+        theme_picker.currentTextChanged.connect(self.apply_theme)
+        appearance_layout.addRow("Theme", theme_picker)
+        layout.addWidget(appearance)
+
         downloads = QGroupBox("Downloads")
         folders = QFormLayout(downloads)
         self.folder_paths = {}
@@ -485,6 +552,27 @@ class Window(QWidget):
         self.refresh_account_status()
         self.settings_dialog.open()
 
+    def apply_theme(self, theme):
+        self.theme = theme
+        self.settings.setValue("theme", theme)
+        app = QApplication.instance()
+        app.styleHints().setColorScheme(THEME_SCHEMES[theme])
+        style = self.system_style if theme == "System" else "Fusion"
+        if app.style().name().casefold() != style.casefold():
+            app.setStyle(style)
+        if theme == "System":
+            palette = QPalette()
+            palette.setResolveMask(0)
+        else:
+            palette = theme_palette(dark=theme == "Dark")
+        app.setPalette(palette)
+
+    def update_toolbar_icons(self):
+        palette = self.palette()
+        for button, symbol in self.toolbar_buttons.items():
+            role = QPalette.ColorRole.Highlight if symbol == "check" else QPalette.ColorRole.ButtonText
+            button.setIcon(toolbar_icon(symbol, palette.color(role)))
+
     def show_about(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("About WP Catch")
@@ -531,6 +619,8 @@ class Window(QWidget):
             self.set_account_status("Could not verify", self.account_query.errorString())
 
     def changeEvent(self, event):
+        if event.type() == QEvent.Type.PaletteChange:
+            self.update_toolbar_icons()
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange and self.isMinimized():
             QTimer.singleShot(0, self, self.minimize_to_tray)
