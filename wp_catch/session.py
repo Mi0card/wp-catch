@@ -119,8 +119,7 @@ def sign_in(username, password):
         if not is_gpldl_url(action) or urlsplit(action).path != "/wp-login.php":
             raise ValueError("GPLDL's sign-in form changed. Open the site in your browser to check it.")
 
-        fields = {field["name"]: field.get("value", "")
-                  for field in form.select('input[type="hidden"][name]')}
+        fields = {field["name"]: field.get("value", "") for field in form.select('input[type="hidden"][name]')}
         remember = form.select_one('input[type="checkbox"][name="rememberme"]')
         if remember:
             fields["rememberme"] = remember.get("value", "on")
@@ -130,11 +129,15 @@ def sign_in(username, password):
         with session.open(action, data=urlencode(fields).encode("utf-8")) as response:
             # urllib processes Set-Cookie even if the response body is unused.
             if not session.signed_in:
-                raise SignInRequired("GPLDL did not accept sign-in. Check your credentials or try signing in on its website.")
+                raise SignInRequired(
+                    "GPLDL did not accept sign-in. Check your credentials or try signing in on its website."
+                )
     except HTTPError as exc:
         with exc:
             if exc.code in {400, 401, 403}:
-                raise SignInRequired(f"GPLDL could not complete sign-in (HTTP {exc.code}). Check the site in your browser.") from None
+                raise SignInRequired(
+                    f"GPLDL could not complete sign-in (HTTP {exc.code}). Check the site in your browser."
+                ) from None
             raise
 
     session.save()

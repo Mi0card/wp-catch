@@ -29,8 +29,14 @@ def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False) 
                 if expanded > 2 * 1024**3 or len(seen) >= 50000:
                     raise ValueError("Archive exceeds 2 GiB expanded or 50,000 entries.")
                 name = entry.filename
-                if (name.startswith("/") or "\\" in name or ":" in name or ".." in PurePosixPath(name).parts
-                        or stat.S_ISLNK(entry.external_attr >> 16) or name in seen):
+                if (
+                    name.startswith("/")
+                    or "\\" in name
+                    or ":" in name
+                    or ".." in PurePosixPath(name).parts
+                    or stat.S_ISLNK(entry.external_attr >> 16)
+                    or name in seen
+                ):
                     raise ValueError("ZIP contains an unsafe or duplicate entry.")
                 seen.add(name)
                 parts = PurePosixPath(entry.filename).parts
@@ -109,7 +115,9 @@ def save_response(session, url, path, *, premium=False, progress=None):
             raise ValueError(f"GPLDL download failed (HTTP {exc.code}). Check the listing on GPLDL.") from None
 
 
-def download(session, product, folder, url, occupied, *, force=False, premium=False, progress=None) -> tuple[str, bool]:
+def download(
+    session, product, folder, url, occupied, *, force=False, premium=False, progress=None
+) -> tuple[str, bool]:
     slug, version = product["slug"], str(Version(product["latest"]))
     theme = product["section"] == THEME_SECTION
     if slug and not SLUG.fullmatch(slug):

@@ -1,4 +1,3 @@
-
 import sys
 from pathlib import Path
 
@@ -73,7 +72,11 @@ class SettingsPanel:
         account.addWidget(self.settings_account_status)
         folders.addRow("GPLDL account", account)
         tools = QHBoxLayout()
-        for label, fn in (("Export list…", self.export_list), ("Import list…", self.import_list), ("Clean old ZIPs…", self.clean_zips)):
+        for label, fn in (
+            ("Export list…", self.export_list),
+            ("Import list…", self.import_backup),
+            ("Clean old ZIPs…", self.clean_zips),
+        ):
             button = QPushButton(label)
             button.clicked.connect(fn)
             tools.addWidget(button)
@@ -100,9 +103,14 @@ class SettingsPanel:
             schedule_layout.addRow(self.automatic)
             self.actions.extend((self.interval, self.automatic))
             controls = QHBoxLayout()
-            for label, arg in (("Enable / apply schedule", "--enable-timer"), ("Disable schedule", "--disable-timer")):
+            for label, arg in (
+                ("Enable / apply schedule", "--enable-timer"),
+                ("Disable schedule", "--disable-timer"),
+            ):
                 button = QPushButton(label)
-                button.clicked.connect(lambda checked=False, flag=arg: self.launch(flag, "Updating scheduled checks…"))
+                button.clicked.connect(
+                    lambda checked=False, flag=arg: self.launch(flag, "Updating scheduled checks…")
+                )
                 self.actions.append(button)
                 controls.addWidget(button)
             controls.addStretch()
@@ -172,10 +180,17 @@ class SettingsPanel:
             if sys.platform == "win32":
                 self.timer_query.start(sys.executable, ["-m", "wp_catch", "--timer-status"])
                 return
-            self.timer_query.start(self.scheduler, [
-                "--user", "show", "wp-catch.timer",
-                "--property=LoadState", "--property=UnitFileState", "--property=ActiveState",
-            ])
+            self.timer_query.start(
+                self.scheduler,
+                [
+                    "--user",
+                    "show",
+                    "wp-catch.timer",
+                    "--property=LoadState",
+                    "--property=UnitFileState",
+                    "--property=ActiveState",
+                ],
+            )
 
     def timer_status_received(self, code):
         output = bytes(self.timer_query.readAllStandardOutput()).decode(errors="replace")
@@ -217,16 +232,20 @@ class SettingsPanel:
             except (OSError, ValueError) as exc:
                 QMessageBox.warning(self, "Export failed", str(exc))
 
-    def import_list(self):
+    def import_backup(self):
         path, _ = QFileDialog.getOpenFileName(self, "Import watchlist", "", "JSON (*.json)")
         if not path:
             return
         try:
             choice = QMessageBox.StandardButton
-            use_paths = QMessageBox.question(self, "Download destinations",
+            use_paths = QMessageBox.question(
+                self,
+                "Download destinations",
                 "Restore absolute paths and replace catalog folders? Only choose Yes for a trusted export. "
                 "No keeps your catalog folders and imports relative subfolders.",
-                choice.Yes | choice.No | choice.Cancel, choice.No)
+                choice.Yes | choice.No | choice.Cancel,
+                choice.No,
+            )
             if use_paths == choice.Cancel:
                 return
             roots, rows = maintenance.parse_list(Path(path).read_text(encoding="utf-8"), use_paths == choice.Yes)
@@ -234,10 +253,16 @@ class SettingsPanel:
             new = [r for r in rows if store.listing_key(r) not in existing]
             prompt = QMessageBox(self)
             prompt.setWindowTitle("Import watchlist")
-            prompt.setText(f"Add {len(new)} listings and skip {len(rows)-len(new)} existing entries?"
-                           + (" Catalog folders will change." if roots else ""))
-            prompt.setDetailedText("\n".join([f"{k}: {v}" for k,v in roots.items()] +
-                [f"{r['name']}  {r['download_folder']}  {r['subfolder']}" for r in new]))
+            prompt.setText(
+                f"Add {len(new)} listings and skip {len(rows) - len(new)} existing entries?"
+                + (" Catalog folders will change." if roots else "")
+            )
+            prompt.setDetailedText(
+                "\n".join(
+                    [f"{k}: {v}" for k, v in roots.items()]
+                    + [f"{r['name']}  {r['download_folder']}  {r['subfolder']}" for r in new]
+                )
+            )
             prompt.setStandardButtons(choice.Yes | choice.No)
             prompt.setDefaultButton(choice.No)
             if prompt.exec() == choice.Yes and not self.apply(lambda state: maintenance.merge(state, roots, rows)):

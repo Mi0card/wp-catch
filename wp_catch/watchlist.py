@@ -1,4 +1,3 @@
-
 from packaging.version import Version
 from PySide6.QtCore import QByteArray, QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QPalette
@@ -79,10 +78,14 @@ class WatchlistTable(QTableWidget):
         self.settings_key = settings_key
         header = WatchlistHeader(self.FIELDS.index("download_folder"), self)
         self.setHorizontalHeader(header)
-        self.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status", "Subfolder", "", "Catalog"])
+        self.setHorizontalHeaderLabels(
+            ["Name", "GPLDL version", "Downloaded", "Status", "Subfolder", "", "Catalog"]
+        )
         folder_header = self.horizontalHeaderItem(header.folder_column)
         folder_header.setData(Qt.ItemDataRole.AccessibleTextRole, "Download folder override")
-        folder_header.setToolTip("A dot means this entry uses a custom download folder instead of its catalog folder.")
+        folder_header.setToolTip(
+            "A dot means this entry uses a custom download folder instead of its catalog folder."
+        )
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -110,7 +113,9 @@ class WatchlistTable(QTableWidget):
                 if legacy_header.restoreState(legacy_state):
                     for column in range(header.folder_column):
                         self.setColumnWidth(column, legacy_table.columnWidth(column))
-                    header.setSortIndicator(legacy_header.sortIndicatorSection(), legacy_header.sortIndicatorOrder())
+                    header.setSortIndicator(
+                        legacy_header.sortIndicatorSection(), legacy_header.sortIndicatorOrder()
+                    )
         self.setSortingEnabled(True)
 
     def selected_key(self):
@@ -122,10 +127,12 @@ class WatchlistTable(QTableWidget):
     def pending_background(self):
         base = self.palette().color(QPalette.ColorRole.Base)
         amber = QColor("#ffab00")
-        return QColor(*(
-            round(base_channel * 0.81 + amber_channel * 0.19)
-            for base_channel, amber_channel in zip(base.getRgb()[:3], amber.getRgb()[:3])
-        ))
+        return QColor(
+            *(
+                round(base_channel * 0.81 + amber_channel * 0.19)
+                for base_channel, amber_channel in zip(base.getRgb()[:3], amber.getRgb()[:3], strict=False)
+            )
+        )
 
     def update_colors(self):
         dark = self.palette().color(QPalette.ColorRole.Base).lightness() < 128
@@ -155,8 +162,9 @@ class WatchlistTable(QTableWidget):
         self.setSortingEnabled(False)
         self.clearContents()
         self.setRowCount(len(rows))
-        self.empty_hint.setText("No entries match these filters." if filtered
-                                else "Add a plugin or theme, or import a list.")
+        self.empty_hint.setText(
+            "No entries match these filters." if filtered else "Add a plugin or theme, or import a list."
+        )
         self.empty_hint.setVisible(not rows)
         for index, row in enumerate(rows):
             for column, key in enumerate(self.FIELDS):
@@ -185,5 +193,3 @@ class WatchlistTable(QTableWidget):
 
     def save_layout(self):
         self.settings.setValue(self.settings_key, self.horizontalHeader().saveState())
-
-

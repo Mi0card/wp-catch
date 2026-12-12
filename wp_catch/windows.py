@@ -1,4 +1,5 @@
 """Use the current user's interactive Windows Task Scheduler session."""
+
 import os
 import subprocess
 import sys
@@ -23,11 +24,15 @@ if ($env:WPC_ACTION -eq 'status') {
 }
 """
 
+
 def task(action, hours=6):
     python = Path(sys.executable).with_name("pythonw.exe")
-    result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", SCRIPT],
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", SCRIPT],
         env=dict(os.environ, WPC_ACTION=action, WPC_PYTHON=str(python), WPC_HOURS=str(hours)),
-        capture_output=True, timeout=30)
+        capture_output=True,
+        timeout=30,
+    )
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors="replace").strip() or "Task Scheduler unavailable.")
     return result.stdout.decode(errors="replace").strip()
@@ -37,6 +42,7 @@ def notify(title, message):
     from PySide6.QtCore import QEventLoop, QTimer
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+
     app = QApplication.instance() or QApplication([])
     if QSystemTrayIcon.isSystemTrayAvailable():
         tray = QSystemTrayIcon(QIcon(str(Path(__file__).with_name("icon.png"))), app)

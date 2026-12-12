@@ -16,6 +16,7 @@ from .store import PREMIUM_REQUIRED
 def notify(title, message):
     if sys.platform == "win32":
         from .windows import notify as windows_notify
+
         windows_notify(title, message)
     elif shutil.which("notify-send"):
         try:
@@ -105,17 +106,26 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
             if saved:
                 notify("WP Catch", f"{saved} ZIP(s) downloaded")
         waiting = sum(row["status"] == "Download pending" for row, _ in pending)
-        failed = sum(row["status"] not in {"Download pending", "Downloaded", PREMIUM_REQUIRED}
-                     for row, _ in pending)
-        unavailable = sum(row["status"] in {"Listing not found", "Multiple versions listed",
-                                             "Download link unavailable", "Sign in again · GPLDL session expired"}
-                          for row in rows)
+        failed = sum(
+            row["status"] not in {"Download pending", "Downloaded", PREMIUM_REQUIRED} for row, _ in pending
+        )
+        unavailable = sum(
+            row["status"]
+            in {
+                "Listing not found",
+                "Multiple versions listed",
+                "Download link unavailable",
+                "Sign in again · GPLDL session expired",
+            }
+            for row in rows
+        )
         return waiting + saved, saved, len(errors) + failed + unavailable
 
 
 def download_pending(session, state, pending, scheduled, *, force=False, progress=None):
     saved = 0
     for index, (row, listing) in enumerate(pending, 1):
+
         def report(received, total, row=row, index=index):
             progress(row, index, len(pending), received, total)
 
@@ -124,15 +134,27 @@ def download_pending(session, state, pending, scheduled, *, force=False, progres
         try:
             folder = store.listing_root(state, row)
             occupied = {
-                (store.archive_group(store.listing_root(state, other, previous=previous), other, previous=previous).resolve(),
-                 other["slug"])
+                (
+                    store.archive_group(
+                        store.listing_root(state, other, previous=previous), other, previous=previous
+                    ).resolve(),
+                    other["slug"],
+                )
                 for other in state["plugins"]
                 if other is not row and other["slug"]
                 for previous in (False, True)
                 if not previous or other["downloaded"]
             }
-            slug, fetched = download(session, row, folder, listing.download_url, occupied,
-                                     force=force, premium=listing.premium, progress=report if progress else None)
+            slug, fetched = download(
+                session,
+                row,
+                folder,
+                listing.download_url,
+                occupied,
+                force=force,
+                premium=listing.premium,
+                progress=report if progress else None,
+            )
         except DownloadCancelled:
             raise
         except PremiumRequired:
@@ -146,7 +168,12 @@ def download_pending(session, state, pending, scheduled, *, force=False, progres
         else:
             row.pop("premium_denied_at", None)
             row["premium_required"] = False
-            if fetched and row.get("file_id") and row["downloaded"] and Version(row["downloaded"]) < Version(row["latest"]):
+            if (
+                fetched
+                and row.get("file_id")
+                and row["downloaded"]
+                and Version(row["downloaded"]) < Version(row["latest"])
+            ):
                 row.setdefault("older_zips", {})[row["downloaded"]] = row["file_id"]
             row["slug"] = slug
             row["downloaded_root"] = str(folder)

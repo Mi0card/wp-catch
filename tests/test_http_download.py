@@ -28,13 +28,17 @@ class GPLDLFixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/sign-in/":
-            self.reply(200, b"""
+            self.reply(
+                200,
+                b"""
                 <form method="post" action="/wp-login.php">
                   <input name="log"><input type="password" name="pwd">
                   <input type="hidden" name="redirect_to" value="/account/">
                   <input type="checkbox" name="rememberme" value="forever">
                 </form>
-            """, [("Set-Cookie", "fixture_test=1; Path=/")])
+            """,
+                [("Set-Cookie", "fixture_test=1; Path=/")],
+            )
         elif self.path == "/account/":
             authenticated = "wordpress_logged_in_fixture=member" in self.headers.get("Cookie", "")
             if authenticated and not self.server.expired:
@@ -45,12 +49,17 @@ class GPLDLFixture(BaseHTTPRequestHandler):
             authenticated = "wordpress_logged_in_fixture=member" in self.headers.get("Cookie", "")
             path = "/protected-download/" if authenticated else "/memberships/"
             version = self.server.version
-            link = ('<a href="/donations/">Donate</a>' if self.server.donation_button and authenticated
-                    else f'<a href="{path}">Download</a>')
+            link = (
+                '<a href="/donations/">Donate</a>'
+                if self.server.donation_button and authenticated
+                else f'<a href="{path}">Download</a>'
+            )
             if self.server.custom_link:
                 link = self.server.custom_link
             category = '<span itemprop="category" content="Special-Gifts"></span>' if self.server.premium else ""
-            self.reply(200, f"""
+            self.reply(
+                200,
+                f"""
                 <div class="gpldlitem" data-sortname="{NAME}">
                   <span class="toggle" itemprop="name" content="Fixture"></span>
                   <div class="inf">
@@ -59,7 +68,8 @@ class GPLDLFixture(BaseHTTPRequestHandler):
                   </div>
                   {category}
                 </div>
-            """.encode())
+            """.encode(),
+            )
         elif self.path == "/donations/":
             self.server.donation_hits += 1
             self.reply(200, b"<html>Donate</html>")
@@ -78,25 +88,35 @@ class GPLDLFixture(BaseHTTPRequestHandler):
                 if self.server.theme:
                     archive.writestr("fixture/style.css", f"/*\nTheme Name: Fixture\nVersion: {version}\n*/")
                 else:
-                    archive.writestr("fixture/main.php", f"<?php\n/*\nPlugin Name: Fixture\nVersion: {version}\n*/")
+                    archive.writestr(
+                        "fixture/main.php", f"<?php\n/*\nPlugin Name: Fixture\nVersion: {version}\n*/"
+                    )
             self.reply(200, data.getvalue(), [("Content-Type", "application/zip")])
         else:
             self.reply(404)
 
     def do_POST(self):
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
-        if self.path != "/wp-login.php" or form != {
-            "log": ["member"],
-            "pwd": ["fixture-password"],
-            "rememberme": ["forever"],
-            "redirect_to": ["/account/"],
-        } or "fixture_test=1" not in self.headers.get("Cookie", ""):
+        if (
+            self.path != "/wp-login.php"
+            or form
+            != {
+                "log": ["member"],
+                "pwd": ["fixture-password"],
+                "rememberme": ["forever"],
+                "redirect_to": ["/account/"],
+            }
+            or "fixture_test=1" not in self.headers.get("Cookie", "")
+        ):
             self.reply(403)
             return
-        self.reply(302, headers=[
-            ("Set-Cookie", "wordpress_logged_in_fixture=member; Path=/"),
-            ("Location", "/account/"),
-        ])
+        self.reply(
+            302,
+            headers=[
+                ("Set-Cookie", "wordpress_logged_in_fixture=member; Path=/"),
+                ("Location", "/account/"),
+            ],
+        )
 
 
 class HTTPDownloadTests(unittest.TestCase):
@@ -128,7 +148,13 @@ class HTTPDownloadTests(unittest.TestCase):
         self.folder = root / "packages"
         self.session_file = root / "data" / "session.cookies"
         for target, value in (
-            ("wp_catch.catalog.CATALOGS", {section: base + "/catalog/" for section in (SECTION, catalog.THEME_SECTION, catalog.WOOCOMMERCE_SECTION)}),
+            (
+                "wp_catch.catalog.CATALOGS",
+                {
+                    section: base + "/catalog/"
+                    for section in (SECTION, catalog.THEME_SECTION, catalog.WOOCOMMERCE_SECTION)
+                },
+            ),
             ("wp_catch.catalog.is_gpldl_url", local),
             ("wp_catch.session.is_gpldl_url", local),
             ("wp_catch.session.is_https_url", local),
@@ -142,12 +168,14 @@ class HTTPDownloadTests(unittest.TestCase):
             patcher = patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        store.save({
-            "plugins": [store.plugin(NAME, "fixture")],
-            "auto_download": True,
-            "folder": str(self.folder),
-            "last_check": "",
-        })
+        store.save(
+            {
+                "plugins": [store.plugin(NAME, "fixture")],
+                "auto_download": True,
+                "folder": str(self.folder),
+                "last_check": "",
+            }
+        )
 
     def test_new_watchlist_is_empty_and_saved_entries_are_loaded(self):
         existing = store.load()
@@ -167,8 +195,9 @@ class HTTPDownloadTests(unittest.TestCase):
             self.server.version = "1.10"
             self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
         self.assertEqual(self.server.downloads, 2)
-        self.assertEqual(sorted(path.name for path in self.folder.glob("*.zip")),
-                         ["fixture-1.10.zip", "fixture-1.2.7.1.zip"])
+        self.assertEqual(
+            sorted(path.name for path in self.folder.glob("*.zip")), ["fixture-1.10.zip", "fixture-1.2.7.1.zip"]
+        )
 
     def test_bulk_matching_and_automatic_folder_with_download_group(self):
         with patch.object(catalog, "CATALOGS", {SECTION: catalog.CATALOGS[SECTION]}):
@@ -287,14 +316,16 @@ class HTTPDownloadTests(unittest.TestCase):
         with patch.object(worker, "notify"):
             self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
         history = store.load()["history"]
-        self.assertEqual([(entry["action"], entry["version"]) for entry in history], [
-            ("Version detected", "1.2.7.1"),
-            ("ZIP downloaded", "1.2.7.1"),
-            ("Version detected", "1.2.8"),
-            ("ZIP downloaded", "1.2.8"),
-        ])
-        self.assertTrue(all(store.listing_key(entry) == (SECTION, NAME) and entry["date"]
-                            for entry in history))
+        self.assertEqual(
+            [(entry["action"], entry["version"]) for entry in history],
+            [
+                ("Version detected", "1.2.7.1"),
+                ("ZIP downloaded", "1.2.7.1"),
+                ("Version detected", "1.2.8"),
+                ("ZIP downloaded", "1.2.8"),
+            ],
+        )
+        self.assertTrue(all(store.listing_key(entry) == (SECTION, NAME) and entry["date"] for entry in history))
         self.assertEqual(self.server.downloads, 2)
 
     def test_deleted_download_is_pending_and_can_be_fetched_again(self):

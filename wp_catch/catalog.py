@@ -33,7 +33,10 @@ class Listing:
 def is_gpldl_url(url):
     parsed = urlsplit(url)
     return parsed.scheme == "https" and parsed.netloc.lower() in {
-        "gpldl.com", "www.gpldl.com", "gpldl.com:443", "www.gpldl.com:443",
+        "gpldl.com",
+        "www.gpldl.com",
+        "gpldl.com:443",
+        "www.gpldl.com:443",
     }
 
 

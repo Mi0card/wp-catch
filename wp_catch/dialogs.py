@@ -85,7 +85,9 @@ class AddListing(QDialog):
             self.name.setEditText(entry["name"])
 
     def choose_download_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Choose download folder override", self.download_folder.text())
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choose download folder override", self.download_folder.text()
+        )
         if folder:
             self.download_folder.setText(folder)
 
@@ -126,7 +128,9 @@ class AddListing(QDialog):
             return
         try:
             self.listing = store.plugin(
-                name, section=self.source.currentText(), subfolder=self.subfolder.text(),
+                name,
+                section=self.source.currentText(),
+                subfolder=self.subfolder.text(),
                 download_folder=self.download_folder.text(),
             )
         except ValueError as exc:
@@ -146,10 +150,12 @@ class WatchlistDialogs:
         except PackageNotFoundError:
             version_text = "Development build"
         layout.addWidget(QLabel(f"WP Catch · {version_text}"))
-        layout.addWidget(QLabel(
-            "Watch WordPress plugins, themes, and WooCommerce\n"
-            "extensions on GPLDL and download their ZIP archives."
-        ))
+        layout.addWidget(
+            QLabel(
+                "Watch WordPress plugins, themes, and WooCommerce\n"
+                "extensions on GPLDL and download their ZIP archives."
+            )
+        )
         repository = QLabel('<a href="https://github.com/Mi0card/wp-catch">WP Catch on GitHub</a>')
         repository.setTextFormat(Qt.TextFormat.RichText)
         repository.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
@@ -195,7 +201,9 @@ class WatchlistDialogs:
             table.sortItems(0, Qt.SortOrder.DescendingOrder)
             layout.addWidget(table)
         else:
-            layout.addWidget(QLabel("No update history yet. New version detections and ZIP downloads will appear here."))
+            layout.addWidget(
+                QLabel("No update history yet. New version detections and ZIP downloads will appear here.")
+            )
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
@@ -215,7 +223,9 @@ class WatchlistDialogs:
         layout.addWidget(load)
 
         def load_text():
-            path, _ = QFileDialog.getOpenFileName(dialog, "Load watchlist names", "", "Text files (*.txt);;All files (*)")
+            path, _ = QFileDialog.getOpenFileName(
+                dialog, "Load watchlist names", "", "Text files (*.txt);;All files (*)"
+            )
             if path:
                 try:
                     names.setPlainText(Path(path).read_text(encoding="utf-8-sig"))
@@ -229,8 +239,12 @@ class WatchlistDialogs:
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         if dialog.exec() and names.toPlainText().strip():
-            self.launch("--match-import", "Matching against GPLDL catalogs…",
-                        names.toPlainText().encode("utf-8"), self.preview_import)
+            self.launch(
+                "--match-import",
+                "Matching against GPLDL catalogs…",
+                names.toPlainText().encode("utf-8"),
+                self.preview_import,
+            )
         dialog.deleteLater()
 
     def preview_import(self, output):
@@ -251,8 +265,10 @@ class WatchlistDialogs:
         summary = QPlainTextEdit()
         summary.setReadOnly(True)
         lines = [f"Ready to add: {len(additions)}"]
-        lines.extend(f"{row['name']}  [{row['section']}]"
-                     + (f" → {row['subfolder']}" if row["subfolder"] else "") for row in additions)
+        lines.extend(
+            f"{row['name']}  [{row['section']}]" + (f" → {row['subfolder']}" if row["subfolder"] else "")
+            for row in additions
+        )
         if skipped:
             lines.extend(["", "Skipped", *skipped])
         if result["errors"]:
@@ -309,4 +325,3 @@ class WatchlistDialogs:
             password.clear()
             self.launch("--sign-in", "Signing in to GPLDL…", payload)
         dialog.deleteLater()
-

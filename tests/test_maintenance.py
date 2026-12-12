@@ -36,7 +36,7 @@ class Maintenance(unittest.TestCase):
         old, new = (folder / f"jet-engine-{v}.zip" for v in ("1", "2"))
         old.write_bytes(b"old")
         new.write_bytes(b"new")
-        self.row.update(downloaded="2", file_id=m.fingerprint(new), older_zips={"1":m.fingerprint(old)})
+        self.row.update(downloaded="2", file_id=m.fingerprint(new), older_zips={"1": m.fingerprint(old)})
         self.assertEqual(list(m.cleanup_candidates(self.state)), [old])
         new.unlink()
         self.assertFalse(m.cleanup_candidates(self.state))
@@ -48,15 +48,22 @@ class Maintenance(unittest.TestCase):
     @patch("wp_catch.windows.subprocess.run")
     def test_task(self, run):
         run.return_value.returncode = 0
-        windows.task("enable",12)
+        windows.task("enable", 12)
         self.assertEqual(run.call_args.kwargs["env"]["WPC_HOURS"], "12")
 
     def test_notify_once(self):
         from contextlib import nullcontext
-        with (patch.object(store,"lock",nullcontext), patch.object(store,"load",return_value=self.state),
-              patch.object(store,"save"), patch.object(worker,"Session") as session,
-              patch.object(worker,"fetch_catalog",return_value=[catalog.Listing("JetEngine","2.0","https://gpldl.com/d")]),
-              patch.object(worker,"notify") as notify):
+
+        with (
+            patch.object(store, "lock", nullcontext),
+            patch.object(store, "load", return_value=self.state),
+            patch.object(store, "save"),
+            patch.object(worker, "Session") as session,
+            patch.object(
+                worker, "fetch_catalog", return_value=[catalog.Listing("JetEngine", "2.0", "https://gpldl.com/d")]
+            ),
+            patch.object(worker, "notify") as notify,
+        ):
             session.return_value.signed_in = False
             worker.check(scheduled=True)
             worker.check(scheduled=True)

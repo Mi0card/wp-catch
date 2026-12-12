@@ -1,4 +1,5 @@
 """Portable watchlists and conservative cleanup of superseded downloads."""
+
 import json
 from pathlib import Path
 
@@ -8,12 +9,21 @@ from . import store
 
 
 def export_list(state):
-    return json.dumps({
-        "format": "wp-catch/1",
-        "folders": {s: str(store.download_root(state, s)) for s in store.DOWNLOAD_FOLDER_KEYS},
-        "plugins": [{key: row.get(key, "") for key in ("section", "name", "subfolder", "download_folder")}
-                    for row in state["plugins"]],
-    }, indent=2, ensure_ascii=False) + "\n"
+    return (
+        json.dumps(
+            {
+                "format": "wp-catch/1",
+                "folders": {s: str(store.download_root(state, s)) for s in store.DOWNLOAD_FOLDER_KEYS},
+                "plugins": [
+                    {key: row.get(key, "") for key in ("section", "name", "subfolder", "download_folder")}
+                    for row in state["plugins"]
+                ],
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
 
 
 def parse_list(data, include_paths):
@@ -31,11 +41,18 @@ def parse_list(data, include_paths):
             roots[section] = folder
     rows = []
     for item in obj["plugins"]:
-        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in
-                ("name", "section", "subfolder", "download_folder")):
+        if not isinstance(item, dict) or not all(
+            isinstance(item.get(k), str) for k in ("name", "section", "subfolder", "download_folder")
+        ):
             raise ValueError("Invalid listing.")
-        rows.append(store.plugin(item["name"], section=item["section"], subfolder=item["subfolder"],
-                                 download_folder=item["download_folder"] if include_paths else ""))
+        rows.append(
+            store.plugin(
+                item["name"],
+                section=item["section"],
+                subfolder=item["subfolder"],
+                download_folder=item["download_folder"] if include_paths else "",
+            )
+        )
     store.validate(dict(plugins=rows, folder="unused", last_check="", auto_download=False))
     return roots, rows
 

@@ -2,7 +2,7 @@ import json
 import os
 import re
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -55,8 +55,14 @@ def plugin(name, slug="", section=PLUGIN_SECTION, subfolder="", *, download_fold
             raise ValueError("Enter a full download folder path.")
         download_folder = str(path)
     return {
-        "name": name, "slug": slug, "section": section, "subfolder": subfolder_name(subfolder),
-        "download_folder": download_folder, "latest": "", "downloaded": "", "status": "Waiting for check",
+        "name": name,
+        "slug": slug,
+        "section": section,
+        "subfolder": subfolder_name(subfolder),
+        "download_folder": download_folder,
+        "latest": "",
+        "downloaded": "",
+        "status": "Waiting for check",
     }
 
 
@@ -125,13 +131,15 @@ def reconcile_download(state, row):
 
 def record_history(state, row, action, version):
     history = state.setdefault("history", [])
-    history.append({
-        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "name": row["name"],
-        "section": row["section"],
-        "version": version,
-        "action": action,
-    })
+    history.append(
+        {
+            "date": datetime.now(UTC).isoformat(timespec="seconds"),
+            "name": row["name"],
+            "section": row["section"],
+            "version": version,
+            "action": action,
+        }
+    )
     del history[:-5000]
 
 
@@ -150,10 +158,21 @@ def validate(state):
             raise ValueError("Invalid catalog folder.")
     seen = set()
     for row in state["plugins"]:
-        if not isinstance(row, dict) or not all(isinstance(row.get(k, ""), str) for k in (
-            "section", "name", "slug", "latest", "downloaded", "status", "subfolder",
-            "downloaded_subfolder", "download_folder", "downloaded_root",
-        )):
+        if not isinstance(row, dict) or not all(
+            isinstance(row.get(k, ""), str)
+            for k in (
+                "section",
+                "name",
+                "slug",
+                "latest",
+                "downloaded",
+                "status",
+                "subfolder",
+                "downloaded_subfolder",
+                "download_folder",
+                "downloaded_root",
+            )
+        ):
             raise ValueError("Invalid watchlist entry.")
         if not row.get("name") or row.get("section") not in DOWNLOAD_FOLDER_KEYS or listing_key(row) in seen:
             raise ValueError("Unknown or duplicate listing.")
@@ -177,8 +196,9 @@ def validate(state):
     if not isinstance(history, list):
         raise ValueError("Invalid history.")
     for event in history:
-        if not isinstance(event, dict) or not all(isinstance(event.get(k), str) for k in
-                                                   ("name", "section", "date", "version", "action")):
+        if not isinstance(event, dict) or not all(
+            isinstance(event.get(k), str) for k in ("name", "section", "date", "version", "action")
+        ):
             raise ValueError("Invalid history entry.")
         datetime.fromisoformat(event["date"])
         Version(event["version"])

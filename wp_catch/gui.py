@@ -232,8 +232,12 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
             QTimer.singleShot(0, self, self.minimize_to_tray)
 
     def minimize_to_tray(self):
-        if (self.minimize_option.isChecked() and self.isMinimized() and self.isVisible()
-                and QSystemTrayIcon.isSystemTrayAvailable()):
+        if (
+            self.minimize_option.isChecked()
+            and self.isMinimized()
+            and self.isVisible()
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        ):
             self.tray.show()
             self.hide()
 
@@ -298,7 +302,8 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
         checked_at = state["last_check"]
         self.summary.setText(
             f"Last checked {datetime.fromisoformat(checked_at).astimezone():%d %b %Y, %H:%M}"
-            if checked_at else "No checks yet"
+            if checked_at
+            else "No checks yet"
         )
 
     def apply(self, edit):
@@ -408,13 +413,26 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
                 return
         elif sys.platform.startswith("linux") and shutil.which("gdbus"):
             try:
-                result = subprocess.run([
-                    "gdbus", "call", "--session", "--timeout", "2",
-                    "--dest", "org.freedesktop.FileManager1",
-                    "--object-path", "/org/freedesktop/FileManager1",
-                    "--method", "org.freedesktop.FileManager1.ShowItems",
-                    f"['{path.absolute().as_uri()}']", "",
-                ], capture_output=True, timeout=3, check=False)
+                result = subprocess.run(
+                    [
+                        "gdbus",
+                        "call",
+                        "--session",
+                        "--timeout",
+                        "2",
+                        "--dest",
+                        "org.freedesktop.FileManager1",
+                        "--object-path",
+                        "/org/freedesktop/FileManager1",
+                        "--method",
+                        "org.freedesktop.FileManager1.ShowItems",
+                        f"['{path.absolute().as_uri()}']",
+                        "",
+                    ],
+                    capture_output=True,
+                    timeout=3,
+                    check=False,
+                )
                 if result.returncode == 0:
                     return
             except (OSError, subprocess.TimeoutExpired):
@@ -509,8 +527,11 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
                 title = f"{index} of {count}  ·  {key[1]} {version}"
                 self.transfer_label.setToolTip(title)
                 if self.cancel_button.isEnabled():
-                    self.transfer_label.setText(self.transfer_label.fontMetrics().elidedText(
-                        title, Qt.TextElideMode.ElideMiddle, self.transfer_label.maximumWidth()))
+                    self.transfer_label.setText(
+                        self.transfer_label.fontMetrics().elidedText(
+                            title, Qt.TextElideMode.ElideMiddle, self.transfer_label.maximumWidth()
+                        )
+                    )
                 self.show_message()
                 self.transfer.show()
             self.progress.setRange(0, 0 if percent is None else 100)
@@ -535,6 +556,7 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
         job.finished.connect(lambda code: self.finished(code, callback))
         job.errorOccurred.connect(self.job_error)
         if payload is not None:
+
             def send_input():
                 nonlocal payload
                 job.write(payload)
@@ -575,8 +597,7 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
             callback(output)
 
     def closeEvent(self, event):
-        if (not self.quitting and self.close_option.isChecked()
-                and QSystemTrayIcon.isSystemTrayAvailable()):
+        if not self.quitting and self.close_option.isChecked() and QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
             self.hide()
             event.ignore()

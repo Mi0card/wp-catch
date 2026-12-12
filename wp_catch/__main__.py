@@ -13,6 +13,7 @@ from .catalog import CATALOGS, catalog_names, match_import
 def configure_timer(enable):
     if sys.platform == "win32":
         from .windows import task
+
         task("enable" if enable else "disable", store.schedule_hours(store.load()))
         return
     if shutil.which("systemctl") is None:
@@ -61,7 +62,9 @@ def download_reporter(cancel_file):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="wp-catch", description="Watch GPLDL for WordPress plugin and theme updates.")
+    parser = argparse.ArgumentParser(
+        prog="wp-catch", description="Watch GPLDL for WordPress plugin and theme updates."
+    )
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true", help="Check watched versions")
     actions.add_argument("--download", action="store_true", help="Check and download pending ZIPs")
@@ -84,9 +87,11 @@ def main():
             configure_timer(args.enable_timer)
         elif args.timer_status:
             from .windows import task
+
             print(task("status"))
         elif args.sign_out:
             from .session import SESSION_FILE
+
             with store.lock():
                 SESSION_FILE.unlink(missing_ok=True)
             print("Signed out.")
@@ -123,8 +128,10 @@ def main():
                 return 0
             if sys.stdout is None and sys.stderr is None:
                 return int(bool(errors))
-            print(f"Checked the watchlist. {saved} downloaded, {pending - saved} pending, {errors} error(s).",
-                  file=sys.stderr if report else sys.stdout)
+            print(
+                f"Checked the watchlist. {saved} downloaded, {pending - saved} pending, {errors} error(s).",
+                file=sys.stderr if report else sys.stdout,
+            )
             return int(bool(errors))
         else:
             from .gui import run
