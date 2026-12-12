@@ -2,367 +2,57 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime
-from importlib.metadata import PackageNotFoundError, version
-from math import cos, pi, sin
 from pathlib import Path
 
-from packaging.version import Version
-from PySide6.QtCore import QByteArray, QEvent, QLineF, QPointF, QProcess, QRect, QRectF, QSettings, QSize, QTemporaryDir, QTimer, QUrl, Qt
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import (
+    QByteArray,
+    QEvent,
+    QProcess,
+    QSettings,
+    QSize,
+    Qt,
+    QTemporaryDir,
+    QTimer,
+    QUrl,
+)
+from PySide6.QtGui import (
+    QDesktopServices,
+    QIcon,
+    QPalette,
+)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QGroupBox, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
 )
 
 from . import store
-from .catalog import CATALOGS, THEME_SECTION, WOOCOMMERCE_SECTION
+from .appearance import THEME_SCHEMES, toolbar_icon
+from .catalog import WOOCOMMERCE_SECTION
+from .dialogs import AddListing, WatchlistDialogs, process
+from .settings import SettingsPanel
+from .watchlist import (
+    CATALOG_FILTERS,
+    CATALOG_LABELS,
+    WatchlistTable,
+    status_group,
+)
 
 
-THEME_SCHEMES = {
-    "System": Qt.ColorScheme.Unknown,
-    "Light": Qt.ColorScheme.Light,
-    "Dark": Qt.ColorScheme.Dark,
-}
-
-
-def theme_palette(*, dark):
-    role = QPalette.ColorRole
-    palette = QPalette(QColor("#35383e"), QColor("#2b2e34")) if dark else QPalette(QColor("#efefef"))
-    for color_role, light, dark_color in (
-        (role.Base, "#ffffff", "#202228"),
-        (role.AlternateBase, "#f5f6f7", "#272a30"),
-        (role.Highlight, "#2168a0", "#316d9e"),
-        (role.Accent, "#2168a0", "#316d9e"),
-        (role.HighlightedText, "#ffffff", "#ffffff"),
-        (role.Link, "#15598e", "#8ac6ff"),
-        (role.LinkVisited, "#6e3ba4", "#d8b8ff"),
-        (role.ToolTipBase, "#fffae5", "#34373e"),
-        (role.ToolTipText, "#202228", "#ffffff"),
-        (role.PlaceholderText, "#61656b", "#adb3bd"),
-    ):
-        palette.setColor(color_role, QColor(dark_color if dark else light))
-    return palette
-
-
-def process(parent, *args):
-    job = QProcess(parent)
-    job.setProgram(sys.executable)
-    job.setArguments(["-m", "wp_catch", *args])
-    return job
-
-
-def toolbar_icon(symbol, color):
-    pixmap = QPixmap(36, 36)
-    pixmap.setDevicePixelRatio(2)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QPen(color, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                        Qt.PenJoinStyle.RoundJoin))
-
-    strokes = {
-        "check": [((15.5, 3), (15.5, 7), (11.5, 7))],
-        "download": [((9, 2.5), (9, 11)), ((5.5, 7.5), (9, 11), (12.5, 7.5)),
-                     ((3, 12.5), (3, 15.5), (15, 15.5), (15, 12.5))],
-        "add": [((9, 3), (9, 15)), ((3, 9), (15, 9))],
-        "import": [((9, 4), (15, 4), (15, 14), (9, 14)),
-                   ((2.5, 9), (11.5, 9)), ((8.5, 6), (11.5, 9), (8.5, 12))],
-        "history": [((9, 5.5), (9, 9), (11.5, 10.5))],
-        "settings": [],
-        "info": [((9, 8.5), (9, 12.5))],
-        "folder-override": [((4.5, 7), (4.5, 3.5), (9, 3.5), (11, 5.5), (16, 5.5),
-                             (16, 14.5), (4.5, 14.5), (4.5, 13.5)),
-                            ((2, 8.5), (2, 10.75), (11.75, 10.75)),
-                            ((9, 8), (11.75, 10.75), (9, 13.5))],
-    }
-    for stroke in strokes[symbol]:
-        painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
-    if symbol == "check":
-        painter.drawArc(QRectF(2.5, 2.5, 13, 13), 37 * 16, 303 * 16)
-    elif symbol == "history":
-        painter.drawEllipse(QRectF(2.5, 2.5, 13, 13))
-    elif symbol == "info":
-        painter.drawEllipse(QRectF(2.5, 2.5, 13, 13))
-        painter.drawPoint(QPointF(9, 5.75))
-    elif symbol == "settings":
-        painter.drawEllipse(QRectF(4.1, 4.1, 9.8, 9.8))
-        painter.drawEllipse(QRectF(7.1, 7.1, 3.8, 3.8))
-        for index in range(8):
-            angle = index * pi / 4
-            dx, dy = cos(angle), sin(angle)
-            painter.drawLine(QLineF(9 + 5 * dx, 9 + 5 * dy, 9 + 7 * dx, 9 + 7 * dy))
-    painter.end()
-    return QIcon(pixmap)
-
-
-class AddListing(QDialog):
-    def __init__(self, parent, entry=None, initial_section=store.PLUGIN_SECTION):
-        super().__init__(parent)
-        self.setWindowTitle("Edit listing" if entry else "Add plugin or theme")
-        self.resize(640, 160)
-        self.source = QComboBox()
-        self.source.addItems(CATALOGS)
-        self.source.setCurrentText(initial_section)
-        self.name = QComboBox()
-        self.name.setEditable(True)
-        self.name.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.name.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.name.lineEdit().setPlaceholderText("Type or select a GPLDL listing name")
-        self.subfolder = QLineEdit()
-        self.subfolder.setPlaceholderText("Optional, e.g. Crocoblock")
-        self.download_folder = QLineEdit()
-        self.download_folder.setPlaceholderText("Optional, uses the catalog folder when blank")
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self.choose_download_folder)
-        destination = QHBoxLayout()
-        destination.addWidget(self.download_folder, 1)
-        destination.addWidget(browse)
-        self.status = QLabel()
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout = QFormLayout(self)
-        layout.addRow("Catalog", self.source)
-        layout.addRow("Listing", self.name)
-        layout.addRow("Download folder override", destination)
-        layout.addRow("Download subfolder", self.subfolder)
-        layout.addRow(self.status)
-        layout.addRow(buttons)
-        self.job = None
-        if entry:
-            self.source.setCurrentText(entry["section"])
-            self.subfolder.setText(entry.get("subfolder", ""))
-            self.download_folder.setText(entry.get("download_folder", ""))
-        self.source.currentTextChanged.connect(self.load_catalog)
-        self.load_catalog(self.source.currentText())
-        if entry:
-            self.name.setEditText(entry["name"])
-
-    def choose_download_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Choose download folder override", self.download_folder.text())
-        if folder:
-            self.download_folder.setText(folder)
-
-    def load_catalog(self, section):
-        if self.job:
-            self.job.kill()
-        self.name.clear()
-        self.status.setText("Loading listings…")
-        self.job = process(self, "--catalog", section)
-        self.job.finished.connect(self.catalog_loaded)
-        self.job.finished.connect(self.job.deleteLater)
-        self.job.start()
-
-    def catalog_loaded(self, code):
-        job = self.sender()
-        if job != self.job:
-            return
-        self.job = None
-        if code:
-            self.status.setText("Catalog unavailable. You can enter the exact listing name.")
-        else:
-            value = self.name.currentText()
-            self.name.addItems(json.loads(bytes(job.readAllStandardOutput())))
-            self.name.setEditText(value)
-            self.status.clear()
-
-    def done(self, result):
-        if self.job:
-            job, self.job = self.job, None
-            job.kill()
-            job.waitForFinished(1000)
-        super().done(result)
-
-    def accept(self):
-        name = self.name.currentText().strip()
-        if not name:
-            self.status.setText("Choose a listing or enter its exact GPLDL name.")
-            return
-        try:
-            self.listing = store.plugin(
-                name, section=self.source.currentText(), subfolder=self.subfolder.text(),
-                download_folder=self.download_folder.text(),
-            )
-        except ValueError as exc:
-            self.status.setText(str(exc))
-            return
-        super().accept()
-
-
-class VersionItem(QTableWidgetItem):
-    def __init__(self, value):
-        super().__init__(value or "—")
-        self.order = (bool(value), Version(value or "0"))
-
-    def __lt__(self, other):
-        return self.order < other.order
-
-
-CATALOG_FILTERS = {
-    "All": None,
-    "Plugins": store.PLUGIN_SECTION,
-    "Themes": THEME_SECTION,
-    "WooCommerce": WOOCOMMERCE_SECTION,
-}
-CATALOG_LABELS = {section: name for name, section in CATALOG_FILTERS.items() if section}
-
-
-class WatchlistHeader(QHeaderView):
-    def __init__(self, folder_column, parent):
-        super().__init__(Qt.Orientation.Horizontal, parent)
-        self.folder_column = folder_column
-        self.update_folder_icon()
-
-    def update_folder_icon(self):
-        self.folder_icon = toolbar_icon("folder-override", self.palette().color(QPalette.ColorRole.ButtonText))
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange:
-            self.update_folder_icon()
-            self.viewport().update()
-
-    def paintSection(self, painter, rect, logical_index):
-        super().paintSection(painter, rect, logical_index)
-        if logical_index == self.folder_column:
-            icon_rect = QRect(rect)
-            icon_rect.setSize(QSize(18, 18).boundedTo(rect.size()))
-            icon_rect.moveCenter(rect.center())
-            self.folder_icon.paint(painter, icon_rect)
-
-
-def status_group(status):
-    if status == "Download pending":
-        return "Pending"
-    if status in {"Downloaded", "Local version is newer"}:
-        return "Downloaded"
-    if status == store.PREMIUM_REQUIRED:
-        return "Premium"
-    if status in {"Waiting for check", "Downloading…"}:
-        return ""
-    return "Errors"
-
-
-class WatchlistTable(QTableWidget):
-    FIELDS = ("name", "latest", "downloaded", "status", "subfolder", "download_folder", "section")
-
-    def __init__(self, settings, settings_key):
-        super().__init__(0, len(self.FIELDS))
-        self.settings = settings
-        self.settings_key = settings_key
-        header = WatchlistHeader(self.FIELDS.index("download_folder"), self)
-        self.setHorizontalHeader(header)
-        self.setHorizontalHeaderLabels(["Name", "GPLDL version", "Downloaded", "Status", "Subfolder", "", "Catalog"])
-        folder_header = self.horizontalHeaderItem(header.folder_column)
-        folder_header.setData(Qt.ItemDataRole.AccessibleTextRole, "Download folder override")
-        folder_header.setToolTip("A dot means this entry uses a custom download folder instead of its catalog folder.")
-        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.setAlternatingRowColors(True)
-        self.verticalHeader().hide()
-        self.empty_hint = QLabel(self.viewport())
-        self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        empty_layout = QVBoxLayout(self.viewport())
-        empty_layout.addWidget(self.empty_hint)
-        header.setSectionsClickable(True)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        for column, width in enumerate((310, 110, 105, 230, 120, 48, 105)):
-            self.setColumnWidth(column, width)
-        header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
-        state = settings.value(settings_key)
-        if isinstance(state, QByteArray):
-            header.restoreState(state)
-        else:
-            legacy_state = settings.value("plugins-header")
-            if isinstance(legacy_state, QByteArray):
-                # A saved header layout belongs to its original number of columns.
-                legacy_table = QTableWidget(0, header.folder_column + 1)
-                legacy_header = legacy_table.horizontalHeader()
-                if legacy_header.restoreState(legacy_state):
-                    for column in range(header.folder_column):
-                        self.setColumnWidth(column, legacy_table.columnWidth(column))
-                    header.setSortIndicator(legacy_header.sortIndicatorSection(), legacy_header.sortIndicatorOrder())
-        self.setSortingEnabled(True)
-
-    def selected_key(self):
-        item = self.item(self.currentRow(), 0)
-        if item is None:
-            return None
-        return tuple(item.data(Qt.ItemDataRole.UserRole))
-
-    def pending_background(self):
-        base = self.palette().color(QPalette.ColorRole.Base)
-        amber = QColor("#ffab00")
-        return QColor(*(
-            round(base_channel * 0.81 + amber_channel * 0.19)
-            for base_channel, amber_channel in zip(base.getRgb()[:3], amber.getRgb()[:3])
-        ))
-
-    def update_colors(self):
-        dark = self.palette().color(QPalette.ColorRole.Base).lightness() < 128
-        pending = self.pending_background()
-        active = QColor("#213e55" if dark else "#dceeff")
-        premium = QColor("#d7aafa" if dark else "#8041a5")
-        error = QColor("#ff9999" if dark else "#ad2121")
-        for row in range(self.rowCount()):
-            status = self.item(row, self.FIELDS.index("status"))
-            if status is None:
-                continue
-            group = status_group(status.toolTip())
-            if group == "Pending" or status.text() == "Downloading…":
-                background = pending if group == "Pending" else active
-                for column in range(self.columnCount()):
-                    self.item(row, column).setBackground(background)
-            elif group in {"Premium", "Errors"}:
-                status.setForeground(premium if group == "Premium" else error)
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange:
-            self.update_colors()
-
-    def populate(self, rows, *, filtered=False):
-        selected = self.selected_key()
-        self.setSortingEnabled(False)
-        self.clearContents()
-        self.setRowCount(len(rows))
-        self.empty_hint.setText("No entries match these filters." if filtered
-                                else "Add a plugin or theme, or import a list.")
-        self.empty_hint.setVisible(not rows)
-        for index, row in enumerate(rows):
-            for column, key in enumerate(self.FIELDS):
-                value = row.get(key, "")
-                if key == "section":
-                    item = QTableWidgetItem(CATALOG_LABELS.get(value, value))
-                elif key == "download_folder":
-                    item = QTableWidgetItem("●" if value else "")
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                else:
-                    item = VersionItem(value) if column in (1, 2) else QTableWidgetItem(value or "—")
-                item.setToolTip(value)
-                if key == "status" and value == store.PREMIUM_REQUIRED:
-                    item.setText("Premium required")
-                if column == 0:
-                    item.setData(Qt.ItemDataRole.UserRole, store.listing_key(row))
-                self.setItem(index, column, item)
-        self.update_colors()
-        self.setSortingEnabled(True)
-        if selected:
-            for index in range(self.rowCount()):
-                if tuple(self.item(index, 0).data(Qt.ItemDataRole.UserRole)) == selected:
-                    self.selectRow(index)
-                    return
-        self.setCurrentCell(-1, -1)
-
-    def save_layout(self):
-        self.settings.setValue(self.settings_key, self.horizontalHeader().saveState())
-
-
-class Window(QWidget):
+class Window(SettingsPanel, WatchlistDialogs, QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("WP Catch")
@@ -510,7 +200,9 @@ class Window(QWidget):
         self.message.hide()
         layout.addWidget(self.message)
         self.poller = QTimer(self)
-        self.poller.timeout.connect(self.refresh)
+        self.last_state_stamp = None
+        self.last_archive_scan = 0.0
+        self.poller.timeout.connect(self.poll_changes)
         self.poller.start(2500)
 
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
@@ -526,161 +218,11 @@ class Window(QWidget):
         self.message.setText(message)
         self.message.setVisible(bool(message))
 
-    def build_settings(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("WP Catch Settings")
-        dialog.resize(680, 430)
-        layout = QVBoxLayout(dialog)
-        appearance = QGroupBox("Appearance")
-        appearance_layout = QFormLayout(appearance)
-        appearance_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
-        theme_picker = QComboBox(appearance)
-        theme_picker.addItems(THEME_SCHEMES)
-        theme_picker.setCurrentText(self.theme)
-        theme_picker.setMinimumWidth(144)
-        theme_picker.currentTextChanged.connect(self.apply_theme)
-        appearance_layout.addRow("Theme", theme_picker)
-        layout.addWidget(appearance)
-
-        downloads = QGroupBox("Downloads")
-        folders = QFormLayout(downloads)
-        self.folder_paths = {}
-        for section, label in CATALOG_LABELS.items():
-            row = QHBoxLayout()
-            path = QLabel()
-            path.setTextFormat(Qt.TextFormat.PlainText)
-            path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            self.folder_paths[section] = path
-            row.addWidget(path, 1)
-            choose = QPushButton("Choose folder…")
-            choose.clicked.connect(lambda checked=False, section=section: self.choose_folder(section))
-            self.actions.append(choose)
-            row.addWidget(choose)
-            folders.addRow(f"{label} folder", row)
-        sign_in = QPushButton("Sign in to GPLDL")
-        sign_in.clicked.connect(self.sign_in)
-        self.actions.append(sign_in)
-        account = QVBoxLayout()
-        account.addWidget(sign_in, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.settings_account_status = QLabel("Checking…")
-        account.addWidget(self.settings_account_status)
-        folders.addRow("GPLDL account", account)
-        layout.addWidget(downloads)
-
-        schedule = QGroupBox("Scheduled checks")
-        schedule_layout = QFormLayout(schedule)
-        self.timer_status = QLabel("Checking…" if self.systemctl else "Requires Linux with systemd")
-        self.timer_status.setTextFormat(Qt.TextFormat.PlainText)
-        schedule_layout.addRow("Status", self.timer_status)
-        self.interval = QComboBox(schedule)
-        for hours in store.SCHEDULE_INTERVALS:
-            self.interval.addItem("Every hour" if hours == 1 else f"Every {hours} hours", hours)
-        self.interval.currentIndexChanged.connect(
-            lambda index: self.save_option("schedule_hours", self.interval.itemData(index))
-        )
-        self.automatic = QCheckBox("Download new ZIPs after a scheduled check", schedule)
-        self.automatic.toggled.connect(lambda enabled: self.save_option("auto_download", enabled))
-        if self.systemctl:
-            schedule_layout.addRow("Interval", self.interval)
-            schedule_layout.addRow(self.automatic)
-            self.actions.extend((self.interval, self.automatic))
-            controls = QHBoxLayout()
-            for label, arg in (("Enable / apply schedule", "--enable-timer"), ("Disable schedule", "--disable-timer")):
-                button = QPushButton(label)
-                button.clicked.connect(lambda checked=False, flag=arg: self.launch(flag, "Updating scheduled checks…"))
-                self.actions.append(button)
-                controls.addWidget(button)
-            controls.addStretch()
-            schedule_layout.addRow(controls)
-        else:
-            self.interval.hide()
-            self.automatic.hide()
-        layout.addWidget(schedule)
-
-        tray = QGroupBox("System tray")
-        tray_layout = QVBoxLayout(tray)
-        self.minimize_option = QCheckBox("Minimize to tray")
-        self.minimize_option.toggled.connect(lambda enabled: self.save_option("minimize_to_tray", enabled))
-        self.close_option = QCheckBox("Close to tray")
-        self.close_option.toggled.connect(lambda enabled: self.save_option("close_to_tray", enabled))
-        tray_layout.addWidget(self.minimize_option)
-        tray_layout.addWidget(self.close_option)
-        layout.addWidget(tray)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(dialog.reject)
-        layout.addStretch()
-        layout.addWidget(buttons)
-        return dialog
-
-    def open_settings(self):
-        self.refresh_account_status()
-        self.settings_dialog.open()
-
-    def apply_theme(self, theme):
-        self.theme = theme
-        self.settings.setValue("theme", theme)
-        app = QApplication.instance()
-        app.styleHints().setColorScheme(THEME_SCHEMES[theme])
-        style = self.system_style if theme == "System" else "Fusion"
-        if app.style().name().casefold() != style.casefold():
-            app.setStyle(style)
-        if theme == "System":
-            palette = QPalette()
-            palette.setResolveMask(0)
-        else:
-            palette = theme_palette(dark=theme == "Dark")
-        app.setPalette(palette)
-
     def update_toolbar_icons(self):
         palette = self.palette()
         for button, symbol in self.toolbar_buttons.items():
             role = QPalette.ColorRole.Highlight if symbol == "check" else QPalette.ColorRole.ButtonText
             button.setIcon(toolbar_icon(symbol, palette.color(role)))
-
-    def show_about(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("About WP Catch")
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        layout = QVBoxLayout(dialog)
-        try:
-            version_text = f"Version {version('wp-catch')}"
-        except PackageNotFoundError:
-            version_text = "Development build"
-        layout.addWidget(QLabel(f"WP Catch · {version_text}"))
-        layout.addWidget(QLabel(
-            "Watch WordPress plugins, themes, and WooCommerce\n"
-            "extensions on GPLDL and download their ZIP archives."
-        ))
-        repository = QLabel('<a href="https://github.com/Mi0card/wp-catch">WP Catch on GitHub</a>')
-        repository.setTextFormat(Qt.TextFormat.RichText)
-        repository.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        repository.setOpenExternalLinks(True)
-        layout.addWidget(repository)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        dialog.open()
-
-    def refresh_account_status(self):
-        if self.account_query.state() == QProcess.ProcessState.NotRunning:
-            self.set_account_status("Checking…")
-            self.account_query.start()
-
-    def set_account_status(self, status, detail=""):
-        self.settings_account_status.setText(status)
-        self.settings_account_status.setToolTip(detail)
-
-    def account_status_received(self, code):
-        status = bytes(self.account_query.readAllStandardOutput()).decode(errors="replace").strip()
-        error = bytes(self.account_query.readAllStandardError()).decode(errors="replace").strip()
-        if code or status not in {"Signed in", "Signed out"}:
-            self.set_account_status("Could not verify", error)
-        else:
-            self.set_account_status(status)
-
-    def account_status_error(self, error):
-        if error == QProcess.ProcessError.FailedToStart:
-            self.set_account_status("Could not verify", self.account_query.errorString())
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.PaletteChange:
@@ -715,38 +257,18 @@ class Window(QWidget):
         if not self.close():
             self.quitting = False
 
-    def refresh_timer_status(self):
-        if self.systemctl and self.timer_query.state() == QProcess.ProcessState.NotRunning:
-            self.timer_query.start(self.systemctl, [
-                "--user", "show", "wp-catch.timer",
-                "--property=LoadState", "--property=UnitFileState", "--property=ActiveState",
-            ])
-
-    def timer_status_received(self, code):
-        output = bytes(self.timer_query.readAllStandardOutput()).decode(errors="replace")
-        error = bytes(self.timer_query.readAllStandardError()).decode(errors="replace").strip()
-        values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
-        load = values.get("LoadState")
-        if load == "not-found":
-            status = "Disabled"
-        elif code or not load:
-            status = "Unavailable"
-        else:
-            enabled = values.get("UnitFileState") in {"enabled", "enabled-runtime"}
-            active = values.get("ActiveState") == "active"
-            if enabled:
-                status = "Enabled" if active else "Enabled, timer stopped"
-            else:
-                status = "Running for this session" if active else "Disabled"
-        self.timer_status.setText(status)
-        self.timer_status.setToolTip(error if status == "Unavailable" else "")
-
-    def timer_status_error(self, error):
-        if error == QProcess.ProcessError.FailedToStart:
-            self.timer_status.setText("Unavailable")
-            self.timer_status.setToolTip(self.timer_query.errorString())
+    def poll_changes(self):
+        try:
+            info = store.STATE.stat()
+            stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
+        except OSError:
+            stamp = None
+        if stamp != self.last_state_stamp or time.monotonic() - self.last_archive_scan >= 15:
+            self.last_state_stamp = stamp
+            self.refresh()
 
     def refresh(self):
+        self.last_archive_scan = time.monotonic()
         try:
             state = store.load()
             for row in state["plugins"]:
@@ -874,48 +396,6 @@ class Window(QWidget):
         elif action is remove:
             self.remove_listing(entry)
 
-    def show_history(self, entry=None):
-        try:
-            events = store.load().get("history", [])
-        except (OSError, ValueError) as exc:
-            self.show_message(f"Could not load update history · {exc}")
-            return
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle(f"Update history · {entry['name']}" if entry else "Update history")
-        dialog.resize(920, 460)
-        layout = QVBoxLayout(dialog)
-        if entry:
-            key = store.listing_key(entry)
-            events = [event for event in events if store.listing_key(event) == key]
-        if events:
-            table = QTableWidget(len(events), 5)
-            table.setHorizontalHeaderLabels(["Date", "Name", "Catalog", "Version", "Event"])
-            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-            table.setAlternatingRowColors(True)
-            table.verticalHeader().hide()
-            header = table.horizontalHeader()
-            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-            for index, event in enumerate(reversed(events)):
-                date = datetime.fromisoformat(event["date"]).astimezone().strftime("%Y-%m-%d %H:%M:%S")
-                columns = (date, event["name"], event["section"], event["version"], event["action"])
-                for column, value in enumerate(columns):
-                    item = VersionItem(value) if column == 3 else QTableWidgetItem(value)
-                    item.setToolTip(value)
-                    table.setItem(index, column, item)
-            table.setSortingEnabled(True)
-            table.sortItems(0, Qt.SortOrder.DescendingOrder)
-            layout.addWidget(table)
-        else:
-            layout.addWidget(QLabel("No update history yet. New version detections and ZIP downloads will appear here."))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        dialog.exec()
-        dialog.deleteLater()
-
     def show_downloaded_zip(self, entry):
         path = store.downloaded_archive(self.snapshot, entry)
         if path is None:
@@ -958,86 +438,6 @@ class Window(QWidget):
                 state["plugins"] = [row for row in state["plugins"] if store.listing_key(row) != key]
 
             self.apply(remove)
-
-    def import_list(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Import watchlist")
-        dialog.resize(600, 370)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel("Paste one GPLDL product name per line. Use Name | Subfolder to group downloads."))
-        names = QPlainTextEdit()
-        names.setPlaceholderText("JetEngine | Crocoblock\nBricks - Bricks WordPress Theme")
-        layout.addWidget(names)
-        load = QPushButton("Load text file…")
-        layout.addWidget(load)
-
-        def load_text():
-            path, _ = QFileDialog.getOpenFileName(dialog, "Load watchlist names", "", "Text files (*.txt);;All files (*)")
-            if path:
-                try:
-                    names.setPlainText(Path(path).read_text(encoding="utf-8-sig"))
-                except (OSError, ValueError) as exc:
-                    QMessageBox.warning(dialog, "Could not read the list", str(exc))
-
-        load.clicked.connect(load_text)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Find matches")
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if dialog.exec() and names.toPlainText().strip():
-            self.launch("--match-import", "Matching against GPLDL catalogs…",
-                        names.toPlainText().encode("utf-8"), self.preview_import)
-        dialog.deleteLater()
-
-    def preview_import(self, output):
-        result = json.loads(output)
-        existing = {store.listing_key(row) for row in store.load()["plugins"]}
-        additions, skipped = [], result["skipped"]
-        for entry in result["matches"]:
-            key = store.listing_key(entry)
-            if key in existing:
-                skipped.append(f"{entry['name']} · Already listed")
-                continue
-            existing.add(key)
-            additions.append(store.plugin(entry["name"], section=entry["section"], subfolder=entry["subfolder"]))
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Review watchlist import")
-        dialog.resize(720, 450)
-        layout = QVBoxLayout(dialog)
-        summary = QPlainTextEdit()
-        summary.setReadOnly(True)
-        lines = [f"Ready to add: {len(additions)}"]
-        lines.extend(f"{row['name']}  [{row['section']}]"
-                     + (f" → {row['subfolder']}" if row["subfolder"] else "") for row in additions)
-        if skipped:
-            lines.extend(["", "Skipped", *skipped])
-        if result["errors"]:
-            lines.extend(["", "Catalog errors", *result["errors"]])
-        summary.setPlainText("\n".join(lines))
-        layout.addWidget(summary)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        submit = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        submit.setText("Add matched entries")
-        submit.setEnabled(bool(additions))
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if dialog.exec():
-            count = 0
-
-            def insert(state):
-                nonlocal count
-                known = {store.listing_key(row) for row in state["plugins"]}
-                rows = [row for row in additions if store.listing_key(row) not in known]
-                state["plugins"].extend(rows)
-                count = len(rows)
-
-            if self.apply(insert):
-                self.show_message(f"Added {count} entries.")
-        else:
-            self.show_message()
-        dialog.deleteLater()
 
     def update_watchlist(self):
         if not self.snapshot:
@@ -1087,34 +487,6 @@ class Window(QWidget):
 
     def save_option(self, key, value):
         self.apply(lambda state: state.update({key: value}))
-
-    def sign_in(self):
-        dialog = QDialog(self.settings_dialog)
-        dialog.setWindowTitle("Sign in to GPLDL")
-        layout = QFormLayout(dialog)
-        username = QLineEdit(dialog)
-        password = QLineEdit(dialog)
-        password.setEchoMode(QLineEdit.EchoMode.Password)
-        layout.addRow("Username or email", username)
-        layout.addRow("Password", password)
-        layout.addRow(QLabel("WP Catch saves the GPLDL session on this computer."))
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        submit = buttons.button(QDialogButtonBox.StandardButton.Ok)
-        submit.setEnabled(False)
-
-        def update_submit():
-            submit.setEnabled(bool(username.text().strip() and password.text()))
-
-        username.textChanged.connect(update_submit)
-        password.textChanged.connect(update_submit)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addRow(buttons)
-        if dialog.exec():
-            payload = json.dumps([username.text(), password.text()]).encode("utf-8")
-            password.clear()
-            self.launch("--sign-in", "Signing in to GPLDL…", payload)
-        dialog.deleteLater()
 
     def cancel_download(self):
         if self.transfer_dir:

@@ -124,13 +124,15 @@ def reconcile_download(state, row):
 
 
 def record_history(state, row, action, version):
-    state.setdefault("history", []).append({
+    history = state.setdefault("history", [])
+    history.append({
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "name": row["name"],
         "section": row["section"],
         "version": version,
         "action": action,
     })
+    del history[:-5000]
 
 
 def validate(state):

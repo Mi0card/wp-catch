@@ -1,4 +1,6 @@
+import json
 import re
+import time
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
@@ -94,6 +96,28 @@ def fetch_catalog(section: str, session=None) -> list[Listing]:
     if len(html) > LIMIT:
         raise ValueError("The GPLDL catalog exceeded the size limit.")
     return parse_catalog(html, effective_url)
+
+
+def catalog_names(section):
+    """Cache only public display names. Checks always fetch current access and versions."""
+    from . import store
+
+    cache = store.DATA / ("names-" + normalized_name(section) + ".json")
+    try:
+        if 0 <= time.time() - cache.stat().st_mtime < 900:
+            names = json.loads(cache.read_text(encoding="utf-8"))
+            if isinstance(names, list) and names and all(isinstance(n, str) for n in names):
+                return names
+    except (OSError, ValueError):
+        pass
+    names = sorted({item.name for item in fetch_catalog(section)})
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        store.atomic_write(cache, json.dumps(names))
+    except OSError:
+        pass
+    return names
+
 
 def normalized_name(name):
     return re.sub(r"[\W_]+", "", name.casefold())

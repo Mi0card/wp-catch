@@ -7,7 +7,7 @@ from getpass import getpass
 from pathlib import Path
 
 from . import store
-from .catalog import CATALOGS, fetch_catalog, match_import
+from .catalog import CATALOGS, catalog_names, match_import
 
 
 def configure_timer(enable):
@@ -79,7 +79,7 @@ def main():
         elif args.match_import:
             print(json.dumps(match_import(sys.stdin.buffer.read().decode("utf-8"))))
         elif args.catalog:
-            print(json.dumps(sorted({item.name for item in fetch_catalog(args.catalog)})))
+            print(json.dumps(catalog_names(args.catalog)))
         elif args.account_status:
             from .session import account_is_signed_in
 
