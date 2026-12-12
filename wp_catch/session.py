@@ -79,8 +79,8 @@ class Session:
             path.unlink(missing_ok=True)
 
 
-def account_is_signed_in():
-    session = Session()
+def account_is_signed_in(session=None):
+    session = session or Session()
     if not session.signed_in:
         return False
     try:

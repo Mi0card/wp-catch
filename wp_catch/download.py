@@ -1,4 +1,6 @@
+import os
 import re
+import stat
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -20,7 +22,17 @@ def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False) 
     folders = set()
     try:
         with ZipFile(path) as archive:
+            expanded = 0
+            seen = set()
             for entry in archive.infolist():
+                expanded += entry.file_size
+                if expanded > 2 * 1024**3 or len(seen) >= 50000:
+                    raise ValueError("Archive exceeds 2 GiB expanded or 50,000 entries.")
+                name = entry.filename
+                if (name.startswith("/") or "\\" in name or ":" in name or ".." in PurePosixPath(name).parts
+                        or stat.S_ISLNK(entry.external_attr >> 16) or name in seen):
+                    raise ValueError("ZIP contains an unsafe or duplicate entry.")
+                seen.add(name)
                 parts = PurePosixPath(entry.filename).parts
                 if len(parts) != 2 or not SLUG.fullmatch(parts[0]) or (slug and parts[0] != slug):
                     continue
@@ -40,6 +52,8 @@ def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False) 
                             folders.add(parts[0])
                     except InvalidVersion:
                         continue
+            if archive.testzip() is not None:
+                raise ValueError("ZIP integrity check failed.")
     except BadZipFile as exc:
         raise ValueError("The response was not a valid ZIP.") from exc
     if len(folders) == 1:
@@ -100,16 +114,17 @@ def download(session, product, folder, url, occupied, *, force=False, premium=Fa
     theme = product["section"] == THEME_SECTION
     if slug and not SLUG.fullmatch(slug):
         raise ValueError("Invalid WordPress folder name.")
-    group = archive_group(folder, product)
+    group = archive_group(folder, product).resolve()
     if slug:
         if (group, slug) in occupied:
             raise ValueError("Another watchlist entry uses this ZIP name. Choose a different subfolder.")
         target = group / archive_name(slug, version)
-        if not force and target.is_file():
-            try:
-                return verify_archive(target, slug, version, theme=theme), False
-            except ValueError:
-                pass
+        if target.is_symlink():
+            raise ValueError("Destination is a symbolic link.")
+        if target.is_file():
+            verify_archive(target, slug, version, theme=theme)
+            if not force:
+                return slug, False
     if not session.signed_in:
         raise SignInRequired("Sign in to GPLDL to download updates.")
 
@@ -122,5 +137,24 @@ def download(session, product, folder, url, occupied, *, force=False, premium=Fa
             raise ValueError("Another watchlist entry uses this ZIP name. Choose a different subfolder.")
         if progress:
             progress(archive.stat().st_size, archive.stat().st_size)
-        archive.replace(group / archive_name(detected, version))
+        target = group / archive_name(detected, version)
+        if force and slug and target.is_file() and not target.is_symlink():
+            verify_archive(target, slug, version, theme=theme)
+            archive.replace(target)
+        else:
+            try:
+                os.link(archive, target)
+            except FileExistsError:
+                raise ValueError(f"{target.name} already exists. Choose a different subfolder.") from None
+            except OSError:
+                # Removable drives may lack hard links. Exclusive creation protects existing ZIPs.
+                with archive.open("rb") as source, target.open("xb") as output:
+                    try:
+                        while chunk := source.read(CHUNK_SIZE):
+                            output.write(chunk)
+                        output.flush()
+                    except OSError:
+                        output.close()
+                        target.unlink(missing_ok=True)
+                        raise
         return detected, True

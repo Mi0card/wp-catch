@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -132,9 +133,61 @@ def record_history(state, row, action, version):
     })
 
 
+def validate(state):
+    if not isinstance(state, dict) or not isinstance(state.get("plugins"), list):
+        raise ValueError("Invalid watchlist structure.")
+    if not isinstance(state.get("auto_download"), bool):
+        raise ValueError("Invalid automatic download setting.")
+    if not isinstance(state.get("last_check"), str):
+        raise ValueError("Invalid check date.")
+    if state["last_check"]:
+        datetime.fromisoformat(state["last_check"])
+    for key in DOWNLOAD_FOLDER_KEYS.values():
+        folder = state.get(key, "")
+        if not isinstance(folder, str) or (key == "folder" and not folder) or "\x00" in folder:
+            raise ValueError("Invalid catalog folder.")
+    seen = set()
+    for row in state["plugins"]:
+        if not isinstance(row, dict) or not all(isinstance(row.get(k, ""), str) for k in (
+            "section", "name", "slug", "latest", "downloaded", "status", "subfolder",
+            "downloaded_subfolder", "download_folder", "downloaded_root",
+        )):
+            raise ValueError("Invalid watchlist entry.")
+        if not row.get("name") or row.get("section") not in DOWNLOAD_FOLDER_KEYS or listing_key(row) in seen:
+            raise ValueError("Unknown or duplicate listing.")
+        seen.add(listing_key(row))
+        for key in ("slug", "latest", "downloaded"):
+            row.setdefault(key, "")
+        row.setdefault("status", "Waiting for check")
+        if row["slug"] and not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", row["slug"]):
+            raise ValueError("Invalid WordPress folder.")
+        for key in ("latest", "downloaded"):
+            if row[key]:
+                Version(row[key])
+        for key in ("subfolder", "downloaded_subfolder"):
+            subfolder_name(row.get(key, ""))
+    history = state.get("history", [])
+    if not isinstance(history, list):
+        raise ValueError("Invalid history.")
+    for event in history:
+        if not isinstance(event, dict) or not all(isinstance(event.get(k), str) for k in
+                                                   ("name", "section", "date", "version", "action")):
+            raise ValueError("Invalid history entry.")
+        datetime.fromisoformat(event["date"])
+        Version(event["version"])
+    return state
+
+
 def load():
-    if STATE.exists():
-        return json.loads(STATE.read_text(encoding="utf-8"))
+    backup = STATE.with_suffix(".json.bak")
+    if STATE.exists() or backup.exists():
+        try:
+            return validate(json.loads(STATE.read_text(encoding="utf-8")))
+        except (ValueError, FileNotFoundError) as exc:
+            try:
+                return validate(json.loads(backup.read_text(encoding="utf-8")))
+            except (ValueError, FileNotFoundError):
+                raise ValueError("Watchlist and backup unavailable. Check " + str(STATE)) from exc
     return {
         "folder": str(Path.home() / "Downloads" / "WP Catch"),
         "auto_download": False,
@@ -144,13 +197,19 @@ def load():
 
 
 def save(state):
-    temporary = NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG, delete=False)
+    validate(state)
+    data = json.dumps(state, indent=2, ensure_ascii=False) + "\n"
+    atomic_write(STATE, data)
+    atomic_write(STATE.with_suffix(".json.bak"), data)
+
+
+def atomic_write(destination, data):
+    temporary = NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False)
     path = Path(temporary.name)
     try:
         with temporary:
-            json.dump(state, temporary, indent=2, ensure_ascii=False)
-            temporary.write("\n")
-        path.replace(STATE)
+            temporary.write(data)
+        path.replace(destination)
     finally:
         path.unlink(missing_ok=True)
 

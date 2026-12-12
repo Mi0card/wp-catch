@@ -7,7 +7,7 @@ from packaging.version import Version
 from . import store
 from .catalog import fetch_catalog
 from .download import DownloadCancelled, PremiumRequired, download
-from .session import Session, SignInRequired
+from .session import Session, SignInRequired, account_is_signed_in
 from .store import PREMIUM_REQUIRED
 
 
@@ -29,11 +29,18 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
                 raise ValueError("This listing is no longer on the watchlist.")
         wants_download = download_requested or (scheduled and state["auto_download"])
         session = Session()
+        expired = False
+        if rows and session.signed_in:
+            try:
+                expired = not account_is_signed_in(session)
+            except (OSError, ValueError):
+                # An unavailable account page does not invalidate a working session.
+                pass
         sections = {}
         errors = {}
         for section in dict.fromkeys(row["section"] for row in rows):
             try:
-                listings = fetch_catalog(section, session=session if session.signed_in else None)
+                listings = fetch_catalog(section, session=session if session.signed_in and not expired else None)
                 entries = {}
                 for item in listings:
                     entries.setdefault(item.name, set()).add(item)
@@ -60,12 +67,14 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
                 store.record_history(state, row, "Version detected", listing.version)
             row["latest"] = listing.version
             denied = session.saved_at is not None and row.get("premium_denied_at") == session.saved_at
-            restricted = listing.premium and (not listing.download_url or not session.signed_in)
+            restricted = listing.premium and (not listing.download_url or not session.signed_in or expired)
             row["premium_required"] = restricted or denied
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
             if downloaded is None or latest > downloaded or (force_download and latest == downloaded):
                 if restricted or (denied and not force_download):
                     row["status"] = PREMIUM_REQUIRED
+                elif expired:
+                    row["status"] = "Sign in again · GPLDL session expired"
                 elif listing.download_url:
                     row["status"] = "Download pending"
                     pending.append((row, listing))
@@ -83,7 +92,10 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
         waiting = sum(row["status"] == "Download pending" for row, _ in pending)
         failed = sum(row["status"] not in {"Download pending", "Downloaded", PREMIUM_REQUIRED}
                      for row, _ in pending)
-        return waiting + saved, saved, len(errors) + failed
+        unavailable = sum(row["status"] in {"Listing not found", "Multiple versions listed",
+                                             "Download link unavailable", "Sign in again · GPLDL session expired"}
+                          for row in rows)
+        return waiting + saved, saved, len(errors) + failed + unavailable
 
 
 def download_pending(session, state, pending, scheduled, *, force=False, progress=None):
@@ -97,7 +109,7 @@ def download_pending(session, state, pending, scheduled, *, force=False, progres
         try:
             folder = store.listing_root(state, row)
             occupied = {
-                (store.archive_group(store.listing_root(state, other, previous=previous), other, previous=previous),
+                (store.archive_group(store.listing_root(state, other, previous=previous), other, previous=previous).resolve(),
                  other["slug"])
                 for other in state["plugins"]
                 if other is not row and other["slug"]
