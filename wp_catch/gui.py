@@ -190,9 +190,7 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
         self.account_query = process(self, "--account-status")
         self.account_query.finished.connect(self.account_status_received)
         self.account_query.errorOccurred.connect(self.account_status_error)
-        if self.scheduler:
-            self.timer_poller.start(15_000)
-            self.refresh_timer_status()
+        self.settings_dialog.finished.connect(lambda: self.timer_poller.stop())
         self.message = QLabel()
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)

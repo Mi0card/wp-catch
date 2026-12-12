@@ -6,6 +6,11 @@ The watchlist supports WordPress plugins, themes, and WooCommerce extensions.
 WP Catch is an independent client for GPLDL. Plugin and theme ZIPs are downloaded
 to your computer, and the repository contains the application source.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
+  <img alt="WP Catch with one pending update and one premium theme in a sample watchlist" src="docs/light.png">
+</picture>
+
 ## Run on Linux
 
 Use Python 3.11 or newer and a graphical desktop supported by PySide6.
@@ -109,9 +114,44 @@ If PowerShell blocks scripts on your computer, launch directly with
 `.\.venv\Scripts\wp-catch.exe`. To update an existing installation, pull the
 latest source and run `.\.venv\Scripts\python.exe -m pip install --upgrade .`.
 
-Windows supports manual checks and downloads. Scheduled checks use systemd
-on Linux. Windows keeps the watchlist in `%APPDATA%\WP Catch` and the GPLDL
+For scheduled checks, use **Settings → Scheduled checks**. WP Catch uses
+Windows PowerShell and Task Scheduler to run in your signed-in user session.
+The first check is due one interval after enabling the task. Reapply the
+schedule after changing the interval or moving the installation.
+
+Windows keeps the watchlist in `%APPDATA%\WP Catch` and the GPLDL
 session in `%LOCALAPPDATA%\WP Catch`.
+
+## Updating an existing installation on Linux
+
+Close WP Catch, including the tray icon. From your checkout on main, run
+
+```bash
+git pull --ff-only
+.venv/bin/python -m pip install --upgrade .
+./start.sh
+```
+
+The existing watchlist and download locations carry over. Run **Check all**
+to refresh access and version information. **About → Releases** opens GitHub
+in your browser. The app does not install its own updates.
+
+## Watchlist and file management
+
+- **Settings → Export list…** saves the catalog names, folders and individual overrides
+  as JSON. It excludes credentials, cookies, local versions and history. Paths may
+  contain your username. Only share exports with people you trust.
+- **Settings → Import list…** previews additions and preserves existing entries.
+  Choose No when asked about absolute paths to use your current catalog folders
+  on a different computer. The toolbar's **Import…** still accepts plain text.
+- **Settings → Clean old ZIPs…** offers permanent deletion only after confirmation.
+  Expand Details to review the paths. Only superseded downloads tracked since 0.9
+  in the same folder with unchanged file metadata and a current ZIP are eligible.
+  There is no automatic deletion.
+- **Sign out** removes the local session cookie. Scheduled checks can still run.
+  Scheduled checks notify you of newly pending updates even with automatic downloads off.
+- WP Catch checks archive integrity, WordPress headers and paths. It cannot certify
+  the publisher or guarantee the code is safe. Review archives before deployment.
 
 ## Launch after installation
 
@@ -133,9 +173,10 @@ Open **History…** for all entries, or right-click a plugin or theme and choose
 **Update history…** for that entry. WP Catch records version changes it observes
 and successful ZIP downloads, including scheduled downloads. Dates are when
 WP Catch observed the change or saved the ZIP. History stays on your computer
-and includes events recorded after you update to this version.
+and retains the latest 5,000 events. A separate watchlist.json.bak mirror is
+updated at each save and is read if the main watchlist is damaged.
 
-## Background check status
+## Linux background check status
 
 ```bash
 systemctl --user list-timers wp-catch.timer

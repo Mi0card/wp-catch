@@ -138,6 +138,9 @@ class SettingsPanel:
     def open_settings(self):
         self.refresh_account_status()
         self.settings_dialog.open()
+        if self.scheduler:
+            self.refresh_timer_status()
+            self.timer_poller.start(30_000)
 
     def apply_theme(self, theme):
         self.theme = theme
@@ -176,7 +179,11 @@ class SettingsPanel:
             self.set_account_status("Could not verify", self.account_query.errorString())
 
     def refresh_timer_status(self):
-        if self.scheduler and self.timer_query.state() == QProcess.ProcessState.NotRunning:
+        if (
+            self.settings_dialog.isVisible()
+            and self.scheduler
+            and self.timer_query.state() == QProcess.ProcessState.NotRunning
+        ):
             if sys.platform == "win32":
                 self.timer_query.start(sys.executable, ["-m", "wp_catch", "--timer-status"])
                 return

@@ -25,18 +25,18 @@ def configure_timer(enable):
         units.mkdir(parents=True, exist_ok=True)
         # Escape systemd specifiers and environment expansion in the executable path.
         executable = json.dumps(sys.executable.replace("%", "%%").replace("$", "$$"), ensure_ascii=False)
-        (units / "wp-catch.service").write_text(
+        store.atomic_write(
+            units / "wp-catch.service",
             "[Unit]\nDescription=Check the WP Catch watchlist\n\n"
             f"[Service]\nType=oneshot\nExecStart={executable} -m wp_catch --scheduled\n",
-            encoding="utf-8",
         )
         interval = store.schedule_hours(store.load())
         calendar = "daily" if interval == 24 else f"*-*-* 00/{interval}:00:00"
-        (units / "wp-catch.timer").write_text(
+        store.atomic_write(
+            units / "wp-catch.timer",
             "[Unit]\nDescription=Check GPLDL on a schedule\n\n"
             f"[Timer]\nOnCalendar={calendar}\nPersistent=true\n\n"
             "[Install]\nWantedBy=timers.target\n",
-            encoding="utf-8",
         )
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
         subprocess.run(["systemctl", "--user", "enable", "wp-catch.timer"], check=True, timeout=15)

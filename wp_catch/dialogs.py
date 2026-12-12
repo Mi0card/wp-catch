@@ -156,7 +156,9 @@ class WatchlistDialogs:
                 "extensions on GPLDL and download their ZIP archives."
             )
         )
-        repository = QLabel('<a href="https://github.com/Mi0card/wp-catch">WP Catch on GitHub</a>')
+        repository = QLabel(
+            '<a href="https://github.com/Mi0card/wp-catch">WP Catch on GitHub</a> · <a href="https://github.com/Mi0card/wp-catch/releases">Releases</a>'
+        )
         repository.setTextFormat(Qt.TextFormat.RichText)
         repository.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         repository.setOpenExternalLinks(True)
