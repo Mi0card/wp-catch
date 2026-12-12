@@ -177,7 +177,7 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
             folder_controls.addWidget(button)
         layout.addLayout(folder_controls)
 
-        self.systemctl = shutil.which("systemctl") if sys.platform.startswith("linux") else None
+        self.scheduler = shutil.which("powershell.exe" if sys.platform == "win32" else "systemctl")
         self.timer_query = QProcess(self)
         self.timer_query.finished.connect(self.timer_status_received)
         self.timer_query.errorOccurred.connect(self.timer_status_error)
@@ -190,7 +190,7 @@ class Window(SettingsPanel, WatchlistDialogs, QWidget):
         self.account_query = process(self, "--account-status")
         self.account_query.finished.connect(self.account_status_received)
         self.account_query.errorOccurred.connect(self.account_status_error)
-        if self.systemctl:
+        if self.scheduler:
             self.timer_poller.start(15_000)
             self.refresh_timer_status()
         self.message = QLabel()

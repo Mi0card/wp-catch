@@ -11,6 +11,10 @@ from .catalog import CATALOGS, catalog_names, match_import
 
 
 def configure_timer(enable):
+    if sys.platform == "win32":
+        from .windows import task
+        task("enable" if enable else "disable", store.schedule_hours(store.load()))
+        return
     if shutil.which("systemctl") is None:
         raise RuntimeError("The background timer requires systemd.")
     units = store.CONFIG.parent / "systemd" / "user"
@@ -63,6 +67,8 @@ def main():
     actions.add_argument("--download", action="store_true", help="Check and download pending ZIPs")
     actions.add_argument("--scheduled", action="store_true", help="Run one background check")
     actions.add_argument("--account-status", action="store_true", help=argparse.SUPPRESS)
+    actions.add_argument("--timer-status", action="store_true", help=argparse.SUPPRESS)
+    actions.add_argument("--sign-out", action="store_true", help="Forget the local GPLDL session")
     actions.add_argument("--sign-in", action="store_true", help="Sign in to GPLDL and save the session")
     actions.add_argument("--match-import", action="store_true", help=argparse.SUPPRESS)
     actions.add_argument("--catalog", choices=CATALOGS, help=argparse.SUPPRESS)
@@ -76,6 +82,14 @@ def main():
     try:
         if args.enable_timer or args.disable_timer:
             configure_timer(args.enable_timer)
+        elif args.timer_status:
+            from .windows import task
+            print(task("status"))
+        elif args.sign_out:
+            from .session import SESSION_FILE
+            with store.lock():
+                SESSION_FILE.unlink(missing_ok=True)
+            print("Signed out.")
         elif args.match_import:
             print(json.dumps(match_import(sys.stdin.buffer.read().decode("utf-8"))))
         elif args.catalog:
@@ -107,6 +121,8 @@ def main():
             except DownloadCancelled:
                 print("Download cancelled. Completed ZIPs have been kept.", file=sys.stderr)
                 return 0
+            if sys.stdout is None and sys.stderr is None:
+                return int(bool(errors))
             print(f"Checked the watchlist. {saved} downloaded, {pending - saved} pending, {errors} error(s).",
                   file=sys.stderr if report else sys.stdout)
             return int(bool(errors))

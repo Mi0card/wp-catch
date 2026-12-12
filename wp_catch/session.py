@@ -1,9 +1,14 @@
-from http.cookiejar import LWPCookieJar, LoadError
+from http.cookiejar import LoadError, LWPCookieJar
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urljoin, urlsplit
-from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
+from urllib.request import (
+    HTTPCookieProcessor,
+    HTTPRedirectHandler,
+    Request,
+    build_opener,
+)
 
 from bs4 import BeautifulSoup
 

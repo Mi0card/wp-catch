@@ -158,6 +158,11 @@ def validate(state):
         if not row.get("name") or row.get("section") not in DOWNLOAD_FOLDER_KEYS or listing_key(row) in seen:
             raise ValueError("Unknown or duplicate listing.")
         seen.add(listing_key(row))
+        older = row.get("older_zips", {})
+        if not isinstance(older, dict):
+            raise ValueError("Invalid archive history.")
+        for version in older:
+            Version(version)
         for key in ("slug", "latest", "downloaded"):
             row.setdefault(key, "")
         row.setdefault("status", "Waiting for check")

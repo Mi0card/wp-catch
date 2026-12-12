@@ -1,5 +1,6 @@
 import shutil
 import subprocess
+import sys
 from datetime import datetime
 
 from packaging.version import Version
@@ -7,12 +8,16 @@ from packaging.version import Version
 from . import store
 from .catalog import fetch_catalog
 from .download import DownloadCancelled, PremiumRequired, download
+from .maintenance import fingerprint
 from .session import Session, SignInRequired, account_is_signed_in
 from .store import PREMIUM_REQUIRED
 
 
 def notify(title, message):
-    if shutil.which("notify-send"):
+    if sys.platform == "win32":
+        from .windows import notify as windows_notify
+        windows_notify(title, message)
+    elif shutil.which("notify-send"):
         try:
             subprocess.run(["notify-send", "--app-name=WP Catch", title, message], timeout=5, check=False)
         except (OSError, subprocess.TimeoutExpired):
@@ -50,6 +55,7 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
 
         force_download = download_requested and listing_key is not None
         pending = []
+        fresh = []
         for row in rows:
             store.reconcile_download(state, row)
             section = row["section"]
@@ -64,6 +70,7 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
             latest = Version(listing.version)
             previous = row["latest"]
             if not previous or Version(previous) != latest:
+                row["file_id"] = fingerprint(store.downloaded_archive(state, row))
                 store.record_history(state, row, "Version detected", listing.version)
             row["latest"] = listing.version
             denied = session.saved_at is not None and row.get("premium_denied_at") == session.saved_at
@@ -76,6 +83,8 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
                 elif expired:
                     row["status"] = "Sign in again · GPLDL session expired"
                 elif listing.download_url:
+                    if previous != listing.version or row["status"] != "Download pending":
+                        fresh.append(row)
                     row["status"] = "Download pending"
                     pending.append((row, listing))
                 else:
@@ -89,6 +98,12 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
         saved = 0
         if pending and wants_download:
             saved = download_pending(session, state, pending, scheduled, force=force_download, progress=progress)
+        if scheduled:
+            updates = [r["name"] for r in fresh if r["status"] == "Download pending"]
+            if updates:
+                notify(f"WP Catch · {len(updates)} pending", ", ".join(updates)[:220])
+            if saved:
+                notify("WP Catch", f"{saved} ZIP(s) downloaded")
         waiting = sum(row["status"] == "Download pending" for row, _ in pending)
         failed = sum(row["status"] not in {"Download pending", "Downloaded", PREMIUM_REQUIRED}
                      for row, _ in pending)
@@ -101,7 +116,7 @@ def check(download_requested=False, scheduled=False, listing_key=None, *, progre
 def download_pending(session, state, pending, scheduled, *, force=False, progress=None):
     saved = 0
     for index, (row, listing) in enumerate(pending, 1):
-        def report(received, total):
+        def report(received, total, row=row, index=index):
             progress(row, index, len(pending), received, total)
 
         if progress:
@@ -131,6 +146,8 @@ def download_pending(session, state, pending, scheduled, *, force=False, progres
         else:
             row.pop("premium_denied_at", None)
             row["premium_required"] = False
+            if fetched and row.get("file_id") and row["downloaded"] and Version(row["downloaded"]) < Version(row["latest"]):
+                row.setdefault("older_zips", {})[row["downloaded"]] = row["file_id"]
             row["slug"] = slug
             row["downloaded_root"] = str(folder)
             row["downloaded_subfolder"] = row.get("subfolder", "")
@@ -138,9 +155,9 @@ def download_pending(session, state, pending, scheduled, *, force=False, progres
             row["downloaded_layout"] = "flat"
             row["status"] = "Downloaded"
             if fetched:
+                row["file_id"] = fingerprint(store.downloaded_archive(state, row))
                 store.record_history(state, row, "ZIP downloaded", row["downloaded"])
             saved += 1
-            if scheduled:
-                notify("WordPress ZIP downloaded", f"{row['slug']} {row['latest']}")
+
         store.save(state)
     return saved

@@ -1,4 +1,7 @@
 
+import sys
+from pathlib import Path
+
 from PySide6.QtCore import QProcess, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
@@ -7,15 +10,17 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
 
-from . import store
+from . import maintenance, store
 from .appearance import THEME_SCHEMES, theme_palette
 from .watchlist import CATALOG_LABELS
 
@@ -56,15 +61,30 @@ class SettingsPanel:
         sign_in.clicked.connect(self.sign_in)
         self.actions.append(sign_in)
         account = QVBoxLayout()
-        account.addWidget(sign_in, alignment=Qt.AlignmentFlag.AlignLeft)
+        buttons = QHBoxLayout()
+        buttons.addWidget(sign_in)
+        sign_out = QPushButton("Sign out")
+        sign_out.clicked.connect(self.sign_out)
+        buttons.addWidget(sign_out)
+        self.actions.append(sign_out)
+        buttons.addStretch()
+        account.addLayout(buttons)
         self.settings_account_status = QLabel("Checking…")
         account.addWidget(self.settings_account_status)
         folders.addRow("GPLDL account", account)
+        tools = QHBoxLayout()
+        for label, fn in (("Export list…", self.export_list), ("Import list…", self.import_list), ("Clean old ZIPs…", self.clean_zips)):
+            button = QPushButton(label)
+            button.clicked.connect(fn)
+            tools.addWidget(button)
+            self.actions.append(button)
+        tools.addStretch()
+        folders.addRow("Watchlist", tools)
         layout.addWidget(downloads)
 
         schedule = QGroupBox("Scheduled checks")
         schedule_layout = QFormLayout(schedule)
-        self.timer_status = QLabel("Checking…" if self.systemctl else "Requires Linux with systemd")
+        self.timer_status = QLabel("Checking…" if self.scheduler else "Scheduler unavailable")
         self.timer_status.setTextFormat(Qt.TextFormat.PlainText)
         schedule_layout.addRow("Status", self.timer_status)
         self.interval = QComboBox(schedule)
@@ -75,7 +95,7 @@ class SettingsPanel:
         )
         self.automatic = QCheckBox("Download new ZIPs after a scheduled check", schedule)
         self.automatic.toggled.connect(lambda enabled: self.save_option("auto_download", enabled))
-        if self.systemctl:
+        if self.scheduler:
             schedule_layout.addRow("Interval", self.interval)
             schedule_layout.addRow(self.automatic)
             self.actions.extend((self.interval, self.automatic))
@@ -148,8 +168,11 @@ class SettingsPanel:
             self.set_account_status("Could not verify", self.account_query.errorString())
 
     def refresh_timer_status(self):
-        if self.systemctl and self.timer_query.state() == QProcess.ProcessState.NotRunning:
-            self.timer_query.start(self.systemctl, [
+        if self.scheduler and self.timer_query.state() == QProcess.ProcessState.NotRunning:
+            if sys.platform == "win32":
+                self.timer_query.start(sys.executable, ["-m", "wp_catch", "--timer-status"])
+                return
+            self.timer_query.start(self.scheduler, [
                 "--user", "show", "wp-catch.timer",
                 "--property=LoadState", "--property=UnitFileState", "--property=ActiveState",
             ])
@@ -159,7 +182,9 @@ class SettingsPanel:
         error = bytes(self.timer_query.readAllStandardError()).decode(errors="replace").strip()
         values = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
         load = values.get("LoadState")
-        if load == "not-found":
+        if sys.platform == "win32" and not code and output.strip() in {"Enabled", "Disabled"}:
+            status = output.strip()
+        elif load == "not-found":
             status = "Disabled"
         elif code or not load:
             status = "Unavailable"
@@ -178,3 +203,68 @@ class SettingsPanel:
             self.timer_status.setText("Unavailable")
             self.timer_status.setToolTip(self.timer_query.errorString())
 
+    def sign_out(self):
+        if self.account_query.state() != QProcess.ProcessState.NotRunning:
+            self.account_query.kill()
+            self.account_query.waitForFinished(1000)
+        self.launch("--sign-out", "Signing out…")
+
+    def export_list(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Export watchlist", "wp-catch.json", "JSON (*.json)")
+        if path:
+            try:
+                store.atomic_write(Path(path), maintenance.export_list(store.load()))
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Export failed", str(exc))
+
+    def import_list(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import watchlist", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            choice = QMessageBox.StandardButton
+            use_paths = QMessageBox.question(self, "Download destinations",
+                "Restore absolute paths and replace catalog folders? Only choose Yes for a trusted export. "
+                "No keeps your catalog folders and imports relative subfolders.",
+                choice.Yes | choice.No | choice.Cancel, choice.No)
+            if use_paths == choice.Cancel:
+                return
+            roots, rows = maintenance.parse_list(Path(path).read_text(encoding="utf-8"), use_paths == choice.Yes)
+            existing = {store.listing_key(r) for r in store.load()["plugins"]}
+            new = [r for r in rows if store.listing_key(r) not in existing]
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle("Import watchlist")
+            prompt.setText(f"Add {len(new)} listings and skip {len(rows)-len(new)} existing entries?"
+                           + (" Catalog folders will change." if roots else ""))
+            prompt.setDetailedText("\n".join([f"{k}: {v}" for k,v in roots.items()] +
+                [f"{r['name']}  {r['download_folder']}  {r['subfolder']}" for r in new]))
+            prompt.setStandardButtons(choice.Yes | choice.No)
+            prompt.setDefaultButton(choice.No)
+            if prompt.exec() == choice.Yes and not self.apply(lambda state: maintenance.merge(state, roots, rows)):
+                QMessageBox.warning(self, "Import failed", "Check the main window for details.")
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Import failed", str(exc))
+
+    def clean_zips(self):
+        try:
+            files = maintenance.cleanup_candidates(store.load())
+            if not files:
+                QMessageBox.information(self, "Clean old ZIPs", "No tracked older ZIPs eligible for removal.")
+                return
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle("Clean old ZIPs")
+            prompt.setText(f"Permanently delete {len(files)} older ZIPs? See details for the full list.")
+            prompt.setDetailedText("\n".join(map(str, files)))
+            prompt.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            prompt.setDefaultButton(QMessageBox.StandardButton.No)
+            if prompt.exec() == QMessageBox.StandardButton.Yes:
+                deleted = 0
+                with store.lock():
+                    eligible = maintenance.cleanup_candidates(store.load())
+                    for path, identity in files.items():
+                        if eligible.get(path) == identity and maintenance.fingerprint(path) == identity:
+                            path.unlink()
+                            deleted += 1
+                QMessageBox.information(self, "Clean old ZIPs", f"Deleted {deleted} older ZIPs.")
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Cleanup failed", str(exc))
