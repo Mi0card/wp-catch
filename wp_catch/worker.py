@@ -6,8 +6,9 @@ from packaging.version import Version
 
 from . import store
 from .catalog import fetch_catalog
-from .download import PREMIUM_REQUIRED, PremiumRequired, download
+from .download import DownloadCancelled, PremiumRequired, download
 from .session import Session, SignInRequired
+from .store import PREMIUM_REQUIRED
 
 
 def notify(title, message):
@@ -18,7 +19,7 @@ def notify(title, message):
             pass
 
 
-def check(download_requested=False, scheduled=False, listing_key=None):
+def check(download_requested=False, scheduled=False, listing_key=None, *, progress=None):
     with store.lock():
         state = store.load()
         rows = state["plugins"]
@@ -58,13 +59,16 @@ def check(download_requested=False, scheduled=False, listing_key=None):
             if not previous or Version(previous) != latest:
                 store.record_history(state, row, "Version detected", listing.version)
             row["latest"] = listing.version
+            denied = session.saved_at is not None and row.get("premium_denied_at") == session.saved_at
+            restricted = listing.premium and (not listing.download_url or not session.signed_in)
+            row["premium_required"] = restricted or denied
             downloaded = Version(row["downloaded"]) if row["downloaded"] else None
             if downloaded is None or latest > downloaded or (force_download and latest == downloaded):
-                if listing.premium and (not listing.download_url or not session.signed_in):
+                if restricted or (denied and not force_download):
                     row["status"] = PREMIUM_REQUIRED
                 elif listing.download_url:
                     row["status"] = "Download pending"
-                    pending.append((row, listing.download_url))
+                    pending.append((row, listing))
                 else:
                     row["status"] = "Download link unavailable"
             else:
@@ -75,13 +79,21 @@ def check(download_requested=False, scheduled=False, listing_key=None):
         store.save(state)
         saved = 0
         if pending and wants_download:
-            saved = download_pending(session, state, pending, scheduled, force=force_download)
-        return len(pending), saved, len(errors)
+            saved = download_pending(session, state, pending, scheduled, force=force_download, progress=progress)
+        waiting = sum(row["status"] == "Download pending" for row, _ in pending)
+        failed = sum(row["status"] not in {"Download pending", "Downloaded", PREMIUM_REQUIRED}
+                     for row, _ in pending)
+        return waiting + saved, saved, len(errors) + failed
 
 
-def download_pending(session, state, pending, scheduled, *, force=False):
+def download_pending(session, state, pending, scheduled, *, force=False, progress=None):
     saved = 0
-    for row, url in pending:
+    for index, (row, listing) in enumerate(pending, 1):
+        def report(received, total):
+            progress(row, index, len(pending), received, total)
+
+        if progress:
+            report(0, 0)
         try:
             folder = store.listing_root(state, row)
             occupied = {
@@ -92,12 +104,21 @@ def download_pending(session, state, pending, scheduled, *, force=False):
                 for previous in (False, True)
                 if not previous or other["downloaded"]
             }
-            slug, fetched = download(session, row, folder, url, occupied, force=force)
-        except (PremiumRequired, SignInRequired) as exc:
+            slug, fetched = download(session, row, folder, listing.download_url, occupied,
+                                     force=force, premium=listing.premium, progress=report if progress else None)
+        except DownloadCancelled:
+            raise
+        except PremiumRequired:
+            row["premium_denied_at"] = session.saved_at
+            row["premium_required"] = True
+            row["status"] = PREMIUM_REQUIRED
+        except SignInRequired as exc:
             row["status"] = str(exc)
         except Exception as exc:
             row["status"] = f"Download failed · {exc}"
         else:
+            row.pop("premium_denied_at", None)
+            row["premium_required"] = False
             row["slug"] = slug
             row["downloaded_root"] = str(folder)
             row["downloaded_subfolder"] = row.get("subfolder", "")

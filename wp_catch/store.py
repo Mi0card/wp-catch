@@ -21,6 +21,7 @@ else:
     DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "wp-catch"
 
 STATE = CONFIG / "watchlist.json"
+PREMIUM_REQUIRED = "Premium GPLDL membership required"
 PLUGIN_SECTION = "WordPress plugins"
 DOWNLOAD_FOLDER_KEYS = {
     PLUGIN_SECTION: "folder",
@@ -115,7 +116,10 @@ def reconcile_download(state, row):
     if row["downloaded"] and downloaded_archive(state, row) is None:
         row["downloaded"] = ""
         if row["status"] in {"Downloaded", "Local version is newer"}:
-            row["status"] = "Download pending" if row["latest"] else "Waiting for check"
+            if row.get("premium_required"):
+                row["status"] = PREMIUM_REQUIRED
+            else:
+                row["status"] = "Download pending" if row["latest"] else "Waiting for check"
 
 
 def record_history(state, row, action, version):

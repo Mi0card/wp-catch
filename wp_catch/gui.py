@@ -8,12 +8,12 @@ from math import cos, pi, sin
 from pathlib import Path
 
 from packaging.version import Version
-from PySide6.QtCore import QByteArray, QEvent, QLineF, QPointF, QProcess, QRect, QRectF, QSettings, QSize, QTimer, QUrl, Qt
+from PySide6.QtCore import QByteArray, QEvent, QLineF, QPointF, QProcess, QRect, QRectF, QSettings, QSize, QTemporaryDir, QTimer, QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QGroupBox, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from . import store
@@ -233,6 +233,18 @@ class WatchlistHeader(QHeaderView):
             self.folder_icon.paint(painter, icon_rect)
 
 
+def status_group(status):
+    if status == "Download pending":
+        return "Pending"
+    if status in {"Downloaded", "Local version is newer"}:
+        return "Downloaded"
+    if status == store.PREMIUM_REQUIRED:
+        return "Premium"
+    if status in {"Waiting for check", "Downloading…"}:
+        return ""
+    return "Errors"
+
+
 class WatchlistTable(QTableWidget):
     FIELDS = ("name", "latest", "downloaded", "status", "subfolder", "download_folder", "section")
 
@@ -290,28 +302,38 @@ class WatchlistTable(QTableWidget):
             for base_channel, amber_channel in zip(base.getRgb()[:3], amber.getRgb()[:3])
         ))
 
+    def update_colors(self):
+        dark = self.palette().color(QPalette.ColorRole.Base).lightness() < 128
+        pending = self.pending_background()
+        active = QColor("#213e55" if dark else "#dceeff")
+        premium = QColor("#d7aafa" if dark else "#8041a5")
+        error = QColor("#ff9999" if dark else "#ad2121")
+        for row in range(self.rowCount()):
+            status = self.item(row, self.FIELDS.index("status"))
+            if status is None:
+                continue
+            group = status_group(status.toolTip())
+            if group == "Pending" or status.text() == "Downloading…":
+                background = pending if group == "Pending" else active
+                for column in range(self.columnCount()):
+                    self.item(row, column).setBackground(background)
+            elif group in {"Premium", "Errors"}:
+                status.setForeground(premium if group == "Premium" else error)
+
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.PaletteChange:
-            background = self.pending_background()
-            status_column = self.FIELDS.index("status")
-            for row in range(self.rowCount()):
-                status = self.item(row, status_column)
-                if status is not None and status.text() == "Download pending":
-                    for column in range(self.columnCount()):
-                        self.item(row, column).setBackground(background)
+            self.update_colors()
 
     def populate(self, rows, *, filtered=False):
         selected = self.selected_key()
         self.setSortingEnabled(False)
         self.clearContents()
         self.setRowCount(len(rows))
-        self.empty_hint.setText("No entries in this catalog." if filtered
+        self.empty_hint.setText("No entries match these filters." if filtered
                                 else "Add a plugin or theme, or import a list.")
         self.empty_hint.setVisible(not rows)
-        pending_background = self.pending_background()
         for index, row in enumerate(rows):
-            pending = row.get("status") == "Download pending"
             for column, key in enumerate(self.FIELDS):
                 value = row.get(key, "")
                 if key == "section":
@@ -322,11 +344,12 @@ class WatchlistTable(QTableWidget):
                 else:
                     item = VersionItem(value) if column in (1, 2) else QTableWidgetItem(value or "—")
                 item.setToolTip(value)
-                if pending:
-                    item.setBackground(pending_background)
+                if key == "status" and value == store.PREMIUM_REQUIRED:
+                    item.setText("Premium required")
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, store.listing_key(row))
                 self.setItem(index, column, item)
+        self.update_colors()
         self.setSortingEnabled(True)
         if selected:
             for index in range(self.rowCount()):
@@ -346,6 +369,8 @@ class Window(QWidget):
         self.resize(1200, 680)
         self.job = None
         self.snapshot = None
+        self.active_download = None
+        self.transfer_dir = None
         self.quitting = False
         self.settings = QSettings("WP Catch", "WP Catch")
         self.toolbar_buttons = {}
@@ -379,6 +404,9 @@ class Window(QWidget):
                 controls.addStretch()
             button = QPushButton(label)
             self.toolbar_buttons[button] = icon
+            if icon == "download":
+                self.download_button = button
+                button.setToolTip("Check and download pending ZIPs across all catalogs")
             button.setIconSize(QSize(18, 18))
             button.setMinimumHeight(32)
             button.clicked.connect(callback)
@@ -405,11 +433,45 @@ class Window(QWidget):
         catalog_label.setBuddy(self.catalog_filter)
         filter_controls.addWidget(catalog_label)
         filter_controls.addWidget(self.catalog_filter)
+        filter_controls.addSpacing(10)
+        self.status_filter = QComboBox()
+        self.status_filter.addItems(["All statuses", "Pending", "Downloaded", "Premium", "Errors"])
+        filter_controls.addWidget(QLabel("Status"))
+        filter_controls.addWidget(self.status_filter)
         filter_controls.addStretch()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search by name…")
+        self.search.setAccessibleName("Search by name")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(310)
+        filter_controls.addWidget(self.search, 1)
+        for field in (self.catalog_filter, self.status_filter, self.search):
+            field.setMinimumHeight(30)
         layout.addLayout(filter_controls)
         layout.addSpacing(10)
         layout.addWidget(self.watchlist, 1)
         layout.addSpacing(12)
+
+        self.transfer = QWidget()
+        progress_layout = QHBoxLayout(self.transfer)
+        progress_layout.setContentsMargins(0, 0, 0, 12)
+        progress_layout.setSpacing(12)
+        self.transfer_label = QLabel()
+        self.transfer_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.transfer_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.transfer_label.setMaximumWidth(410)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(12)
+        self.percent = QLabel()
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.clicked.connect(self.cancel_download)
+        progress_layout.addWidget(self.transfer_label)
+        progress_layout.addWidget(self.progress, 1)
+        progress_layout.addWidget(self.percent)
+        progress_layout.addWidget(self.cancel_button)
+        self.transfer.hide()
+        layout.addWidget(self.transfer)
 
         folder_controls = QHBoxLayout()
         folder_controls.setSpacing(8)
@@ -433,6 +495,8 @@ class Window(QWidget):
         self.timer_poller.timeout.connect(self.refresh_timer_status)
         self.settings_dialog = self.build_settings()
         self.catalog_filter.currentIndexChanged.connect(self.update_watchlist)
+        self.status_filter.currentIndexChanged.connect(self.update_watchlist)
+        self.search.textChanged.connect(self.update_watchlist)
         self.account_query = process(self, "--account-status")
         self.account_query.finished.connect(self.account_status_received)
         self.account_query.errorOccurred.connect(self.account_status_error)
@@ -980,8 +1044,24 @@ class Window(QWidget):
             return
         section = self.catalog_filter.currentData()
         all_rows = self.snapshot["plugins"]
-        rows = [row for row in all_rows if section is None or row["section"] == section]
-        self.watchlist.populate(rows, filtered=bool(section and all_rows))
+        query = self.search.text().strip().casefold()
+        group = self.status_filter.currentText()
+        rows = []
+        pending = 0
+        for row in all_rows:
+            if store.listing_key(row) == self.active_download:
+                row = dict(row, status="Downloading…")
+            category = status_group(row["status"])
+            if category == "Pending":
+                pending += 1
+            if section and row["section"] != section:
+                continue
+            if self.status_filter.currentIndex() and category != group:
+                continue
+            if query in row["name"].casefold():
+                rows.append(row)
+        self.download_button.setText(f"Download pending ({pending})")
+        self.watchlist.populate(rows, filtered=bool(all_rows))
         for catalog, button in self.folder_buttons.items():
             root = store.download_root(self.snapshot, catalog)
             button.setToolTip(str(root))
@@ -1036,11 +1116,50 @@ class Window(QWidget):
             self.launch("--sign-in", "Signing in to GPLDL…", payload)
         dialog.deleteLater()
 
+    def cancel_download(self):
+        if self.transfer_dir:
+            try:
+                Path(self.transfer_dir.filePath("cancel")).touch()
+            except OSError as exc:
+                self.show_message(str(exc))
+                return
+            self.cancel_button.setEnabled(False)
+            self.transfer_label.setText("Cancelling…")
+
+    def read_progress(self):
+        job = self.sender()
+        while job is self.job and job.canReadLine():
+            key, version, index, count, percent = json.loads(bytes(job.readLine()))
+            if tuple(key) != self.active_download:
+                self.active_download = tuple(key)
+                self.refresh()
+                self.update_watchlist()
+                title = f"{index} of {count}  ·  {key[1]} {version}"
+                self.transfer_label.setToolTip(title)
+                if self.cancel_button.isEnabled():
+                    self.transfer_label.setText(self.transfer_label.fontMetrics().elidedText(
+                        title, Qt.TextElideMode.ElideMiddle, self.transfer_label.maximumWidth()))
+                self.show_message()
+                self.transfer.show()
+            self.progress.setRange(0, 0 if percent is None else 100)
+            self.progress.setValue(percent or 0)
+            self.percent.setText("" if percent is None else f"{percent}%")
+
     def launch(self, arg, label, payload=None, callback=None, *, arguments=()):
         if self.job:
             return
         self.show_message(label)
+        if arg == "--download":
+            self.transfer_dir = QTemporaryDir()
+            if not self.transfer_dir.isValid():
+                self.show_message(self.transfer_dir.errorString())
+                self.transfer_dir = None
+                return
+            arguments = (*arguments, "--progress", self.transfer_dir.filePath("cancel"))
+            self.cancel_button.setEnabled(True)
         job = self.job = process(self, arg, *arguments)
+        if self.transfer_dir:
+            job.readyReadStandardOutput.connect(self.read_progress)
         job.finished.connect(lambda code: self.finished(code, callback))
         job.errorOccurred.connect(self.job_error)
         if payload is not None:
@@ -1065,6 +1184,12 @@ class Window(QWidget):
         job, self.job = self.job, None
         error = bytes(job.readAllStandardError()).decode(errors="replace").strip()
         output = bytes(job.readAllStandardOutput()).decode(errors="replace").strip()
+        if self.transfer_dir:
+            self.transfer.hide()
+            self.active_download = None
+            self.transfer_dir = None
+            self.update_watchlist()
+            output = error or ("Command failed." if code else "Done.")
         if code or callback is None:
             self.show_message((error or output or "Command failed.") if code else output or "Done.")
         job.deleteLater()

@@ -9,7 +9,7 @@ from packaging.version import InvalidVersion, Version
 
 from .catalog import THEME_SECTION
 from .session import SignInRequired
-from .store import archive_group, archive_name
+from .store import PREMIUM_REQUIRED, archive_group, archive_name
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]*")
 HEADER = r"(?im)^[ \t/*#@]*{}:[ \t]*([^\r\n]+)"
@@ -52,33 +52,42 @@ def verify_archive(path: Path, slug: str, version: str, *, theme: bool = False) 
 
 MAX_ZIP_BYTES = 512 * 1024 * 1024
 CHUNK_SIZE = 128 * 1024
-PREMIUM_REQUIRED = "Premium GPLDL membership required"
+
+
+class DownloadCancelled(Exception):
+    pass
 
 
 class PremiumRequired(Exception):
     pass
 
 
-def save_response(session, url, path):
+def save_response(session, url, path, *, premium=False, progress=None):
     try:
         with session.open(url, download=True) as response:
             prefix = response.read(4)
             if prefix != b"PK\x03\x04":
-                page = urlsplit(response.geturl()).path.rstrip("/")
-                if page == "/donations":
+                page = urlsplit(response.geturl()).path.rstrip("/").casefold()
+                if page in {"/donations", "/donate"} or (premium and page == "/memberships"):
                     raise PremiumRequired(PREMIUM_REQUIRED)
                 if page in {"/sign-in", "/wp-login.php", "/memberships"}:
                     raise SignInRequired("Sign in again or check your GPLDL membership.")
                 raise ValueError("GPLDL returned a page instead of the ZIP. Check the listing on GPLDL.")
 
+            length = response.headers.get("Content-Length", "")
+            total = int(length) if length.isdecimal() else 0
             with path.open("wb") as output:
                 output.write(prefix)
                 size = len(prefix)
-                while chunk := response.read(CHUNK_SIZE):
+                while chunk := response.read1(CHUNK_SIZE):
                     size += len(chunk)
                     if size > MAX_ZIP_BYTES:
                         raise ValueError("The ZIP exceeded the 512 MiB download limit.")
                     output.write(chunk)
+                    if progress:
+                        progress(size, total)
+                if total and size != total:
+                    raise ValueError("Incomplete ZIP download.")
     except HTTPError as exc:
         with exc:
             if exc.code == 401:
@@ -86,7 +95,7 @@ def save_response(session, url, path):
             raise ValueError(f"GPLDL download failed (HTTP {exc.code}). Check the listing on GPLDL.") from None
 
 
-def download(session, product, folder, url, occupied, *, force=False) -> tuple[str, bool]:
+def download(session, product, folder, url, occupied, *, force=False, premium=False, progress=None) -> tuple[str, bool]:
     slug, version = product["slug"], str(Version(product["latest"]))
     theme = product["section"] == THEME_SECTION
     if slug and not SLUG.fullmatch(slug):
@@ -107,9 +116,11 @@ def download(session, product, folder, url, occupied, *, force=False) -> tuple[s
     group.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".wp-catch-", dir=group) as temp:
         archive = Path(temp) / "download.zip"
-        save_response(session, url, archive)
+        save_response(session, url, archive, premium=premium, progress=progress)
         detected = verify_archive(archive, slug, version, theme=theme)
         if (group, detected) in occupied:
             raise ValueError("Another watchlist entry uses this ZIP name. Choose a different subfolder.")
+        if progress:
+            progress(archive.stat().st_size, archive.stat().st_size)
         archive.replace(group / archive_name(detected, version))
         return detected, True

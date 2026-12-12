@@ -49,17 +49,31 @@ def parse_catalog(html: bytes, url: str) -> list[Listing]:
             continue
         destination = None
         info = item.select_one(".inf")
-        premium = item.select_one('[itemprop="category"][content="Special-Gifts"]') is not None
+        premium = any(
+            normalized_name(category.get("content", "")) == "specialgifts"
+            or normalized_name(category.get_text(strip=True)) == "specialgifts"
+            for category in item.select('[itemprop="category"]')
+        )
         if info:
-            premium = premium or re.search(r"\bdonate\b", info.get_text(" ", strip=True), re.IGNORECASE) is not None
+            donate = bool(re.search(r"\bdonate\b", info.get_text(" ", strip=True), re.IGNORECASE))
             for link in info.select("a[href]"):
-                target = urljoin(url, link["href"])
+                href = link["href"].strip()
+                if not href or href.startswith("#"):
+                    continue
+                target = urljoin(url, href)
                 if not is_gpldl_url(target):
                     continue
-                if urlsplit(target).path.rstrip("/") == "/donations":
-                    premium = True
-                elif destination is None and link.get_text(" ", strip=True).casefold().startswith("download"):
-                    destination = target
+                path = urlsplit(target).path.rstrip("/").casefold()
+                if path in {"/donations", "/donate"}:
+                    donate = True
+                elif link.get_text(" ", strip=True).casefold().startswith("download"):
+                    if premium and path in {"/memberships", "/sign-in", "/wp-login.php"}:
+                        continue
+                    if destination is None:
+                        destination = target
+            if donate:
+                premium = True
+                destination = None
         label = item.select_one('.toggle[itemprop="name"]')
         short_name = label.get("content", "") if label else ""
         listings.append(Listing(item["data-sortname"].strip(), raw_version, destination, short_name, premium))

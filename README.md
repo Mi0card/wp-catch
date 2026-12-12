@@ -58,14 +58,23 @@ The watchlist starts empty on the first launch.
    The column headed by a folder with a redirect arrow shows a dot when an entry uses a custom
    location. Hover over the dot to see the path. Folder changes apply to future
    downloads. Existing ZIPs stay where they are, and WP Catch recognizes older
-   downloads in plugin folders. Listings that show **Donate** instead of
-   **Download** still get version checks and display **Premium GPLDL membership
-   required**. If a saved ZIP is deleted, the entry becomes
-   pending again. Right-click an entry to edit it, check it once, download the
+   downloads in plugin folders. A **Donate** prompt or a Special Gifts link to
+   the membership page shows **Premium GPLDL membership required**. WP Catch
+   still tracks versions and keeps these entries out of the download queue.
+   If a ZIP request redirects to a donation page, WP Catch remembers that
+   restriction for the saved session. After upgrading, sign in again or use
+   **Download latest ZIP** on that entry to retry. Deleting a saved ZIP makes
+   an eligible entry pending again. Right-click an entry to edit it, check it once, download the
    latest ZIP again, show its ZIP in the file manager, or remove the entry.
    Use the **Catalog** filter to show **All**, **Plugins**, **Themes**, or
-   **WooCommerce**. **Check all** checks the whole watchlist regardless of the
-   filter. Under **Settings**, choose separate download folders for plugins,
+   **WooCommerce**. Combine it with **Status** and the name search to narrow
+   the list. **Check all** and **Download pending** work across the whole
+   watchlist. The count excludes restricted entries and the active download.
+   Amber rows are queued, blue indicates a download in progress, purple marks
+   restricted items, and red marks errors. The progress bar shows the file
+   percentage when the server supplies a size. **Cancel** stops the current
+   transfer and the remaining queue, keeping completed ZIPs.
+   Under **Settings**, choose separate download folders for plugins,
    themes, and WooCommerce extensions. WooCommerce extensions use the plugins
    folder until you choose a separate location. The buttons below the list open
    the corresponding download folders.

@@ -47,6 +47,8 @@ class GPLDLFixture(BaseHTTPRequestHandler):
             version = self.server.version
             link = ('<a href="/donations/">Donate</a>' if self.server.donation_button and authenticated
                     else f'<a href="{path}">Download</a>')
+            if self.server.custom_link:
+                link = self.server.custom_link
             category = '<span itemprop="category" content="Special-Gifts"></span>' if self.server.premium else ""
             self.reply(200, f"""
                 <div class="gpldlitem" data-sortname="{NAME}">
@@ -63,7 +65,9 @@ class GPLDLFixture(BaseHTTPRequestHandler):
             self.reply(200, b"<html>Donate</html>")
         elif self.path == "/protected-download/":
             self.server.downloads += 1
-            if self.server.expired:
+            if self.server.redirect_to_donate:
+                self.reply(302, headers=[("Location", "/donations/")])
+            elif self.server.expired:
                 self.reply(302, headers=[("Location", "/sign-in/")])
             else:
                 self.reply(302, headers=[("Location", "/asset/")])
@@ -106,6 +110,8 @@ class HTTPDownloadTests(unittest.TestCase):
         self.server.premium = False
         self.server.donation_button = False
         self.server.donation_hits = 0
+        self.server.custom_link = ""
+        self.server.redirect_to_donate = False
         runner = threading.Thread(target=self.server.serve_forever, daemon=True)
         runner.start()
         self.addCleanup(self.server.server_close)
@@ -193,7 +199,7 @@ class HTTPDownloadTests(unittest.TestCase):
         state["plugins"][0]["section"] = catalog.THEME_SECTION
         state["plugins"][0]["slug"] = ""
         store.save(state)
-        self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 1))
         self.assertIn("Theme Name", store.load()["plugins"][0]["status"])
         self.server.theme = True
         self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
@@ -332,16 +338,70 @@ class HTTPDownloadTests(unittest.TestCase):
             self.assertEqual(worker.check(scheduled=True), (1, 1, 0))
         self.assertTrue((self.folder / "fixture-1.2.8.zip").is_file())
 
-    def test_expired_session_and_mismatched_zip_leave_download_pending(self):
+    def test_signed_in_membership_link_and_mixed_buttons_are_not_pending(self):
+        session.sign_in("member", "fixture-password")
+        self.server.premium = True
+        for link in (
+            '<a href="/memberships?file=bricks/2.4.6/bricks.zip">Download</a>',
+            '<a href="/protected-download/">Download</a><a href="/donations/">Donate</a>',
+        ):
+            self.server.custom_link = link
+            self.assertEqual(worker.check(), (0, 0, 0))
+            self.assertEqual(worker.check(scheduled=True), (0, 0, 0))
+            row = store.load()["plugins"][0]
+            self.assertEqual(row["status"], store.PREMIUM_REQUIRED)
+            self.assertEqual(row["latest"], self.server.version)
+        self.assertEqual((self.server.downloads, self.server.donation_hits), (0, 0))
+
+    def test_denied_redirect_is_remembered_until_retry_or_new_login(self):
+        session.sign_in("member", "fixture-password")
+        self.server.redirect_to_donate = True
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 0))
+        self.server.version = "1.2.8"
+        self.assertEqual(worker.check(), (0, 0, 0))
+        self.assertEqual(worker.check(scheduled=True), (0, 0, 0))
+        row = store.load()["plugins"][0]
+        self.assertEqual(row["status"], store.PREMIUM_REQUIRED)
+        self.assertEqual(row["latest"], "1.2.8")
+        self.assertEqual(self.server.downloads, 1)
+        self.server.redirect_to_donate = False
+        self.assertEqual(worker.check(download_requested=True, listing_key=store.listing_key(row)), (1, 1, 0))
+        self.server.version = "1.2.9"
+        self.server.redirect_to_donate = True
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 0))
+        self.server.redirect_to_donate = False
+        session.sign_in("member", "fixture-password")
+        self.assertEqual(worker.check(), (1, 0, 0))
+
+    def test_expired_session_and_mismatched_zip_count_as_errors(self):
         session.sign_in("member", "fixture-password")
         self.server.expired = True
-        self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 1))
         self.assertIn("Sign in", store.load()["plugins"][0]["status"])
         self.server.expired = False
         self.server.archive_version = "0.1"
-        self.assertEqual(worker.check(download_requested=True), (1, 0, 0))
+        self.assertEqual(worker.check(download_requested=True), (0, 0, 1))
         self.assertIn("Download failed", store.load()["plugins"][0]["status"])
         self.assertFalse(list(self.folder.rglob("*.zip")))
+
+    def test_cancel_during_transfer_preserves_previous_zip_and_allows_retry(self):
+        session.sign_in("member", "fixture-password")
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
+        original = self.folder / "fixture-1.2.7.1.zip"
+        contents = original.read_bytes()
+        self.server.version = "1.2.8"
+
+        def cancel(row, index, count, received, total):
+            self.assertEqual((row["name"], index, count), (NAME, 1, 1))
+            if received:
+                raise worker.DownloadCancelled
+
+        with self.assertRaises(worker.DownloadCancelled):
+            worker.check(download_requested=True, progress=cancel)
+        self.assertEqual(original.read_bytes(), contents)
+        self.assertEqual(list(self.folder.iterdir()), [original])
+        self.assertEqual(store.load()["plugins"][0]["status"], "Download pending")
+        self.assertEqual(worker.check(download_requested=True), (1, 1, 0))
 
     def test_account_status_uses_server_session(self):
         self.assertFalse(session.account_is_signed_in())

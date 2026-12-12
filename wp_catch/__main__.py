@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 from getpass import getpass
+from pathlib import Path
 
 from . import store
 from .catalog import CATALOGS, fetch_catalog, match_import
@@ -38,6 +39,23 @@ def configure_timer(enable):
     subprocess.run(command, check=True, timeout=15)
 
 
+def download_reporter(cancel_file):
+    from .download import DownloadCancelled
+
+    last = None
+
+    def report(row, index, count, received, total):
+        nonlocal last
+        if cancel_file.exists():
+            raise DownloadCancelled
+        percent = min(100, received * 100 // total) if total else None
+        if last != (index, percent):
+            last = (index, percent)
+            print(json.dumps([store.listing_key(row), row["latest"], index, count, percent]), flush=True)
+
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(prog="wp-catch", description="Watch GPLDL for WordPress plugin and theme updates.")
     actions = parser.add_mutually_exclusive_group()
@@ -51,6 +69,7 @@ def main():
     actions.add_argument("--enable-timer", action="store_true", help="Enable or update scheduled checks")
     actions.add_argument("--disable-timer", action="store_true", help="Disable background checks")
     parser.add_argument("--listing", nargs=2, metavar=("CATALOG", "NAME"), help=argparse.SUPPRESS)
+    parser.add_argument("--progress", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.listing and not (args.check or args.download):
         parser.error("--listing requires --check or --download")
@@ -80,8 +99,16 @@ def main():
             from .worker import check
 
             key = tuple(args.listing) if args.listing else None
-            pending, saved, errors = check(args.download, args.scheduled, key)
-            print(f"Checked the watchlist. {saved} downloaded, {pending - saved} pending, {errors} catalog error(s).")
+            from .download import DownloadCancelled
+
+            report = download_reporter(args.progress) if args.progress else None
+            try:
+                pending, saved, errors = check(args.download, args.scheduled, key, progress=report)
+            except DownloadCancelled:
+                print("Download cancelled. Completed ZIPs have been kept.", file=sys.stderr)
+                return 0
+            print(f"Checked the watchlist. {saved} downloaded, {pending - saved} pending, {errors} error(s).",
+                  file=sys.stderr if report else sys.stdout)
             return int(bool(errors))
         else:
             from .gui import run

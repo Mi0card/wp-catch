@@ -40,9 +40,11 @@ class GPLDLRedirect(HTTPRedirectHandler):
 class Session:
     def __init__(self, restore=True):
         self.cookies = LWPCookieJar()
+        self.saved_at = None
         if restore:
             try:
                 self.cookies.load(SESSION_FILE, ignore_discard=True)
+                self.saved_at = SESSION_FILE.stat().st_mtime_ns
             except (FileNotFoundError, LoadError):
                 pass
         self.site = build_opener(GPLDLRedirect(), HTTPCookieProcessor(self.cookies))
